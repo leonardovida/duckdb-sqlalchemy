@@ -8,16 +8,39 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+## [2.0.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.2...v2.0.1) (2026-12-04)
+
+### Highlights
+
+- DuckDB 2.0.1 is tested and supported. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- MotherDuck accepts DuckDB 2.0.1 clients, and `duckdb-sqlalchemy[motherduck]` now installs DuckDB 2.0.1 on Python 3.11 and newer, including Python 3.15. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- The new `TimestampTzNs` type keeps the nanosecond precision of DuckDB 2.0 `TIMESTAMPTZ_NS` columns through reflection, table creation and Alembic. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
+### Upgrading from 2.0.0.2
+
+The version follows the DuckDB release it supports. Constraints such as `duckdb-sqlalchemy>=2.0.0,<3` or `duckdb-sqlalchemy~=2.0.0` select this release, and four-part constraints such as `duckdb-sqlalchemy~=2.0.0.2` do not. The base dependency on `duckdb>=1.3.0,<3` is unchanged.
+
+1. Upgrade with `pip install -U duckdb-sqlalchemy` or update the lock file.
+2. MotherDuck users on Python 3.11 or newer who upgrade `duckdb-sqlalchemy[motherduck]` move from DuckDB 1.5.x to DuckDB 2.0.1. Pin `duckdb<2` next to the extra to stay on DuckDB 1.x. Do not install DuckDB 2.0.0, which MotherDuck rejects.
+3. Review the [Compatibility](#compatibility) section when an application reflects `TIMESTAMPTZ_NS` columns or reads MotherDuck Flight run rows by position.
+
 ### Features
 
-- **DuckDB 2.0.1**: DuckDB 2.0.1 is tested and supported. The test matrix, CI and documentation cover it. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
-- **MotherDuck on DuckDB 2.0.1**: MotherDuck accepts DuckDB 2.0.1 clients, and the `motherduck` extra now installs DuckDB 2.0.1 on Python 3.11 and newer, including Python 3.15. DuckDB 2.0.0 is excluded because MotherDuck rejects it. The weekly MotherDuck workflow runs both the 1.5.x and 2.0.1 client lines. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
-- **`TimestampTzNs` type**: `duckdb_sqlalchemy.datatypes.TimestampTzNs` maps the DuckDB 2.0 `TIMESTAMPTZ_NS` type. Reflection, table creation and Alembic autogenerate use it, so tables keep nanosecond precision when reflected and re-created. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
-- **Flight metadata and run authors**: `md_create_flight()` and `md_update_flight()` validate a `metadata` map, such as a Flight's Mermaid chart, with the same rules as `config`. On DuckDB 2.0.1, `md_get_flight_version()` returns the `metadata` column, and the Flight run helpers return `started_by_id` and `started_by_name`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **DuckDB 2.0.1**: DuckDB 2.0.1 joins the tested matrix on Python 3.11 to 3.15 with SQLAlchemy 2.0 and 2.1, including SQLAlchemy's own dialect test suite. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **MotherDuck on DuckDB 2.0.1**: The `motherduck` extra requires `duckdb>=1.4.1,!=2.0.0,<2.0.2`, the versions MotherDuck accepts. Python 3.10 keeps DuckDB 1.5.x. The weekly MotherDuck workflow runs both the 1.5.x and 2.0.1 client lines. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **`TimestampTzNs` type**: `duckdb_sqlalchemy.datatypes.TimestampTzNs` maps `TIMESTAMPTZ_NS`. Previously a reflected `TIMESTAMPTZ_NS` column became `TIMESTAMP(timezone=True)`, and re-creating the table dropped the nanoseconds. Alembic autogenerate renders the new type and adds the `duckdb_sqlalchemy.datatypes` import. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **Flight metadata and run authors**: On DuckDB 2.0.1, `md_get_flight_version()` returns the Flight's `metadata` map, and `md_list_flight_runs()`, `md_get_flight_run()` and `md_run_flight()` return `started_by_id` and `started_by_name`. `md_create_flight()` and `md_update_flight()` check a `metadata` map, such as `metadata={"chart": "flowchart LR"}`, with the same rules as `config`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
+### Compatibility
+
+- **Reflected `TIMESTAMPTZ_NS` type**: `TIMESTAMPTZ_NS` columns reflect as `TimestampTzNs`, a subclass of `TIMESTAMP` with `timezone=True`. Alembic autogenerate with `compare_type` now reports a type change for a `TIMESTAMPTZ_NS` column declared as `DateTime(timezone=True)`, as it already does for `TIMESTAMP_NS`. Declare such columns as `TimestampTzNs`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **New Flight result columns**: The Flight run helpers and `md_get_flight_version()` return more columns on DuckDB 2.0.1. Code that unpacks these rows by position should select columns by name or pass `columns=`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
 
 ### Documentation
 
-- The MotherDuck guide lists the DuckDB 2.0 limits on MotherDuck (no triggers or nested schemas yet) and explains that DuckDB 1.x clients see `TIMESTAMPTZ_NS` columns in MotherDuck views, types and macros as `UNKNOWN`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- The MotherDuck guide lists the DuckDB 2.0 limits on MotherDuck, which does not support triggers or nested schemas yet, and explains that DuckDB 1.x clients see `TIMESTAMPTZ_NS` columns in MotherDuck views, types and macros as `UNKNOWN`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.2...v2.0.1
 
 ## [2.0.0.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.1...v2.0.0.2) (2026-11-25)
 
