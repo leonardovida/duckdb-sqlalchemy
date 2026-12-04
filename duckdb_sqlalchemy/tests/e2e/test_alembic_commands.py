@@ -37,6 +37,7 @@ from ...datatypes import (
     Struct,
     TimeNs,
     TimestampNs,
+    TimestampTzNs,
     UInt8,
     UInt32,
     UInt64,
@@ -325,6 +326,8 @@ def test_autogenerate_imports_datatypes_for_scalar_and_nested_array_types(
     ]
     if _supports_time_ns():
         columns.append(Column("tm_ns", TimeNs))
+    if Version(duckdb.__version__) >= Version("2.0.0.dev0"):
+        columns.append(Column("tstz_ns", TimestampTzNs))
     Table("telemetry", metadata, *columns)
 
     config = Config(str(tmp_path / "alembic.ini"))
@@ -354,6 +357,10 @@ def test_autogenerate_imports_datatypes_for_scalar_and_nested_array_types(
         )
         ac = AutogenContext(mc)
         assert _repr_type(Variant(), ac) == "duckdb_sqlalchemy.datatypes.Variant()"
+        assert (
+            _repr_type(TimestampTzNs(), ac)
+            == "duckdb_sqlalchemy.datatypes.TimestampTzNs()"
+        )
         assert "import duckdb_sqlalchemy.datatypes" in ac.imports
 
 

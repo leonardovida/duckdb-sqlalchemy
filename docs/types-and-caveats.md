@@ -15,6 +15,7 @@ Most SQLAlchemy core types map directly to DuckDB. DuckDB-specific helpers live 
 | `TinyInteger` | TINYINT | Signed 1-byte integer |
 | `HugeInteger`, `UHugeInteger`, `VarInt` | HUGEINT, UHUGEINT, BIGNUM / VARINT | 128-bit and variable-length integers |
 | `TimestampNs`, `TimeNs` | TIMESTAMP_NS, TIME_NS | Nanosecond-precision timestamps and times |
+| `TimestampTzNs` | TIMESTAMPTZ_NS | Nanosecond-precision timestamps with time zone (DuckDB 2.0+) |
 | `Struct` | STRUCT | Nested fields via dict of SQLAlchemy types |
 | `Map` | MAP | Key/value mapping |
 | `Union` | UNION | Union types via dict of SQLAlchemy types |
@@ -383,9 +384,11 @@ DuckDB canonicalizes `CHAR(n)` and `VARCHAR(n)` to unbounded `VARCHAR`; reflecte
 
 DuckDB 2.0 is supported for local databases on Python 3.11 and newer.
 
-- MotherDuck does not accept DuckDB 2.x clients yet. Install
-  `duckdb-sqlalchemy[motherduck]` for MotherDuck, as described in the
+- MotherDuck accepts DuckDB 2.0.1 clients and rejects DuckDB 2.0.0 clients.
+  Install `duckdb-sqlalchemy[motherduck]` for MotherDuck, as described in the
   [MotherDuck guide](motherduck#duckdb-versions).
+- `TIMESTAMPTZ_NS` columns reflect as `TimestampTzNs`, so a reflected table
+  re-created with `create()` keeps nanosecond precision.
 - Statements executed with `duckdb_arrow=True` run as DuckDB relations. See
   [Arrow results on DuckDB 2.0](performance#arrow-results-on-duckdb-20) for
   what that changes.

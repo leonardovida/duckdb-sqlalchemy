@@ -17,24 +17,43 @@ engine = create_engine("duckdb:///md:my_db")
 ## DuckDB versions
 
 MotherDuck accepts a range of DuckDB client versions and rejects connections
-from versions outside it. In November 2026 the range is DuckDB 1.4.1 to 1.5.6
-in every region, and us-east-1 also accepts 1.4.0. DuckDB 1.3 is past its end
-of life on MotherDuck, and MotherDuck rejects connections from DuckDB 1.3
-clients with an error that asks them to upgrade. MotherDuck does not accept
-DuckDB 2.x clients yet and rejects them with an error that asks them to
-downgrade.
+from versions outside it. In December 2026 MotherDuck accepts DuckDB 1.4.1 to
+1.5.6 and DuckDB 2.0.1 in every region, and us-east-1 also accepts 1.4.0.
+MotherDuck rejects DuckDB 2.0.0 clients, and it rejects DuckDB 1.3 clients,
+which are past their end of life, with an error that asks them to upgrade.
 
-duckdb-sqlalchemy supports DuckDB 1.3 and DuckDB 2.x for local databases, and a
-plain `pip install duckdb-sqlalchemy` on Python 3.11 or newer installs DuckDB
-2.x. For MotherDuck, install the `motherduck` extra, which selects a DuckDB
-version in the supported range:
+duckdb-sqlalchemy supports DuckDB 1.3 and every DuckDB 2.0 release for local
+databases, and a plain `pip install duckdb-sqlalchemy` installs the newest
+DuckDB release for your Python version, which MotherDuck may not accept yet.
+For MotherDuck, install the `motherduck` extra, which selects a DuckDB version
+that MotherDuck accepts:
 
 ```bash
 pip install -U "duckdb-sqlalchemy[motherduck]"
 ```
 
-The extra requires `duckdb>=1.4.1,<2`. DuckDB 1.x has no wheels for Python
-3.15, so use Python 3.14 or older with MotherDuck.
+The extra requires `duckdb>=1.4.1,!=2.0.0,<2.0.2`, so it installs DuckDB 2.0.1
+on Python 3.11 and newer and DuckDB 1.5.x on Python 3.10. Python 3.15 works
+with MotherDuck through DuckDB 2.0.1. MotherDuck recommends DuckDB 2.0.1
+clients for the newest features and optimizations. To keep a DuckDB 1.x client,
+pin `duckdb<2` next to the extra.
+
+### DuckDB 2.0 clients on MotherDuck
+
+When you connect to MotherDuck with DuckDB 2.0.1:
+
+- MotherDuck does not support triggers or nested schemas yet. Creating either
+  fails on MotherDuck even though it works on a local DuckDB 2.0 database.
+- A view that you create or re-create with a DuckDB 2.0.1 client and that
+  references objects in its own database keeps working when the database is
+  attached under a different name.
+- DuckDB 1.x clients cannot read the `TIMESTAMPTZ_NS` type. MotherDuck sends
+  views, types and macros that use it to those clients as `UNKNOWN`, which
+  SQLAlchemy reflects as `NullType` with a warning. Use a DuckDB 2.0.1 client,
+  or cast the column to `TIMESTAMPTZ` in the view, when 1.x clients read it.
+- `md_list_flight_runs()`, `md_get_flight_run()` and `md_run_flight()` add
+  `started_by_id` and `started_by_name` columns, and `md_get_flight_version()`
+  adds a `metadata` map. See [MotherDuck Flights](olap#motherduck-flights).
 
 MotherDuck publishes end-of-support dates in its
 [version lifecycle schedule](https://motherduck.com/docs/troubleshooting/version-lifecycle-schedules/)
@@ -193,8 +212,8 @@ The timeout covers the token exchange and the initial attach. It is a soft
 bound, so a connection can still succeed shortly after the deadline. When it
 expires, connecting raises `sqlalchemy.exc.ProgrammingError` wrapping a DuckDB
 `InvalidInputException` whose message says `Timed out connecting to
-MotherDuck`. The setting needs a MotherDuck extension that supports it (the one
-for DuckDB 1.5.6 does), and older extensions ignore it. The
+MotherDuck`. The setting needs a MotherDuck extension that supports it (the ones
+for DuckDB 1.5.6 and 2.0.1 do), and older extensions ignore it. The
 `MOTHERDUCK_CONNECTION_TIMEOUT` environment variable sets the same timeout
 without changing the URL.
 

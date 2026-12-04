@@ -291,6 +291,8 @@ columns that the extension for your installed DuckDB version returns:
 | `owner_name` | `md_list_flights`, `md_get_flight`, `md_create_flight`, `md_update_flight` | 1.5.5+ |
 | `line_number`, `reported_at`, `line` | `md_get_flight_logs` (a single `logs` column before 1.5.5) | 1.5.5+ |
 | `instance_type` | `md_list_flight_versions`, `md_get_flight_version` | 1.5.6+ |
+| `started_by_id`, `started_by_name` | `md_list_flight_runs`, `md_get_flight_run`, `md_run_flight` | 2.0.1+ |
+| `metadata` | `md_get_flight_version` | 2.0.1+ |
 
 Pass `columns=` to name the columns yourself, for example when you run a newer
 MotherDuck extension than your DuckDB version implies.
@@ -300,7 +302,11 @@ Mutating Flight functions are available as helpers too:
 and `md_cancel_flight_run`. They only execute when the SQLAlchemy statement is
 run. On DuckDB 1.5.6, `md_create_flight` and `md_update_flight` accept
 `instance_type` (for example `instance_type="F8"`) to size the Flight runner.
-MotherDuck validates the value and your plan. `md_run_flight` accepts a `config` map to override a Flight's config for
+MotherDuck validates the value and your plan. On DuckDB 2.0.1,
+`md_create_flight` and `md_update_flight` also accept a `metadata` map, such as
+`metadata={"chart": "flowchart LR\n  extract --> load"}` for the Flight's
+Mermaid chart, and `md_get_flight_version` returns it in the `metadata` column.
+Metadata keys and values follow the same rules as config maps. `md_run_flight` accepts a `config` map to override a Flight's config for
 that run only; run result helpers expose the effective `config` column. Config
 map keys must be strings, non-empty, and cannot contain `=` or NUL bytes.
 Config values must be strings or `None`, and cannot contain NUL bytes.

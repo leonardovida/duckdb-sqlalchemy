@@ -8,6 +8,17 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+### Features
+
+- **DuckDB 2.0.1**: DuckDB 2.0.1 is tested and supported. The test matrix, CI and documentation cover it. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **MotherDuck on DuckDB 2.0.1**: MotherDuck accepts DuckDB 2.0.1 clients, and the `motherduck` extra now installs DuckDB 2.0.1 on Python 3.11 and newer, including Python 3.15. DuckDB 2.0.0 is excluded because MotherDuck rejects it. The weekly MotherDuck workflow runs both the 1.5.x and 2.0.1 client lines. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **`TimestampTzNs` type**: `duckdb_sqlalchemy.datatypes.TimestampTzNs` maps the DuckDB 2.0 `TIMESTAMPTZ_NS` type. Reflection, table creation and Alembic autogenerate use it, so tables keep nanosecond precision when reflected and re-created. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **Flight metadata and run authors**: `md_create_flight()` and `md_update_flight()` validate a `metadata` map, such as a Flight's Mermaid chart, with the same rules as `config`. On DuckDB 2.0.1, `md_get_flight_version()` returns the `metadata` column, and the Flight run helpers return `started_by_id` and `started_by_name`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
+### Documentation
+
+- The MotherDuck guide lists the DuckDB 2.0 limits on MotherDuck (no triggers or nested schemas yet) and explains that DuckDB 1.x clients see `TIMESTAMPTZ_NS` columns in MotherDuck views, types and macros as `UNKNOWN`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
 ## [2.0.0.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.1...v2.0.0.2) (2026-11-25)
 
 ### Highlights

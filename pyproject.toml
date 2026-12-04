@@ -47,9 +47,10 @@ Upstream = "https://github.com/Mause/duckdb_engine"
 [project.optional-dependencies]
 arrow = ["pyarrow>=22.0.0"]
 pandas = ["pandas>=2.2"]
-# The DuckDB range MotherDuck accepts. MotherDuck rejects DuckDB 2.x clients.
-# Raise the cap when https://motherduck.com/docs/duckdb-versions.json lists 2.x.
-motherduck = ["duckdb>=1.4.1,<2"]
+# The DuckDB versions MotherDuck accepts: 1.4.1 to 1.5.x and 2.0.1. MotherDuck
+# rejects DuckDB 2.0.0 clients. Raise the cap when
+# https://motherduck.com/docs/duckdb-versions.json lists a newer max.
+motherduck = ["duckdb>=1.4.1,!=2.0.0,<2.0.2"]
 dev = [
     "numpy>=1.26,<3.0; python_version < '3.13'",
     "numpy>=2.0,<3.0; python_version >= '3.13'",

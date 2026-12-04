@@ -47,7 +47,7 @@ def latest_motherduck_client(monkeypatch: MonkeyPatch) -> None:
     """Resolve MotherDuck table-function columns as the newest DuckDB client does."""
     from duckdb_sqlalchemy import olap
 
-    monkeypatch.setattr(olap, "duckdb_version", "1.5.6")
+    monkeypatch.setattr(olap, "duckdb_version", "2.0.1")
 
 
 @fixture

@@ -49,6 +49,7 @@ def group(title: str) -> Generator[None, None, None]:
         "1.5.5",
         "1.5.6",
         "2.0.0",
+        "2.0.1",
     ],
 )
 @nox.parametrize("sqlalchemy", ["2.0.0", "2.0.58", "2.1.9"])

@@ -683,6 +683,8 @@ def test_motherduck_flight_helpers_use_released_columns() -> None:
         "scheduled_at",
         "cancelled_at",
         "exit_code",
+        "started_by_id",
+        "started_by_name",
     ]
     assert list(olap.md_list_flight_runs().c.keys()) == list(
         olap.md_run_flight().c.keys()
@@ -716,6 +718,7 @@ def test_motherduck_flight_helpers_use_released_columns() -> None:
         "config",
         "source_code",
         "requirements_txt",
+        "metadata",
         "max_runtime_sec",
         "instance_type",
     ]
@@ -792,6 +795,34 @@ def test_motherduck_flight_helpers_reject_empty_config_keys(helper) -> None:
 def test_motherduck_flight_helpers_reject_invalid_config_maps(config, message) -> None:
     with pytest.raises(ValueError, match=message):
         olap.md_run_flight(config=config)
+
+
+@pytest.mark.parametrize("helper", [olap.md_create_flight, olap.md_update_flight])
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        ({"": "flowchart LR"}, "Flight metadata keys must not be empty"),
+        ({1: "flowchart LR"}, "Flight metadata keys must be strings"),
+        ({"chart": 1}, "Flight metadata values must be strings or None"),
+        ({"chart": "a\0b"}, "Flight metadata values must not contain NUL bytes"),
+    ],
+)
+def test_motherduck_flight_helpers_reject_invalid_metadata_maps(
+    helper, metadata, message
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        helper(metadata=metadata)
+
+
+def test_motherduck_flight_helpers_bind_metadata_maps() -> None:
+    flight = olap.md_update_flight(
+        flight_id="00000000-0000-0000-0000-000000000000",
+        metadata={"chart": "flowchart LR\n  a --> b"},
+    )
+    compiled = select(flight.c.flight_id).select_from(flight).compile(dialect=Dialect())
+
+    assert '"metadata" :=' in str(compiled)
+    assert compiled.params["metadata_1"] == {"chart": "flowchart LR\n  a --> b"}
 
 
 def test_motherduck_flight_helpers_allow_null_config_values() -> None:
