@@ -41,6 +41,7 @@ from .datatypes import (
     Struct,
     TimeNs,
     TimestampNs,
+    TimestampTzNs,
     Union,
     Variant,
 )
@@ -517,7 +518,14 @@ def _is_nested(type_obj: Any) -> bool:
     return isinstance(type_obj, (Struct, Union, Map, FixedArray))
 
 
-_SCALAR_DUCKDB_TYPES = (DuckDBInteger, TimestampNs, TimeNs, Variant, Geometry)
+_SCALAR_DUCKDB_TYPES = (
+    DuckDBInteger,
+    TimestampNs,
+    TimestampTzNs,
+    TimeNs,
+    Variant,
+    Geometry,
+)
 
 
 def _contains_duckdb_type(type_obj: Any) -> bool:

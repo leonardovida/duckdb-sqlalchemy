@@ -108,6 +108,7 @@ from .datatypes import (
     FixedArray,
     Map,
     Struct,
+    TimestampTzNs,
     _process_decimal_bind,
     register_extension_types,
 )
@@ -3278,11 +3279,9 @@ class Dialect(PGDialect_psycopg2):
             reflected = sqltypes.JSON()
         elif upper == "BLOB":
             reflected = sqltypes.LargeBinary()
-        elif upper in {
-            "TIMESTAMPTZ",
-            "TIMESTAMPTZ_NS",
-            "TIMESTAMP WITH TIME ZONE",
-        }:
+        elif upper == "TIMESTAMPTZ_NS":
+            reflected = TimestampTzNs()
+        elif upper in {"TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"}:
             reflected = sqltypes.TIMESTAMP(timezone=True)
         elif upper in {"TIMETZ", "TIME WITH TIME ZONE"}:
             reflected = sqltypes.TIME(timezone=True)

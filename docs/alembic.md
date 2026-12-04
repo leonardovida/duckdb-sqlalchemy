@@ -66,7 +66,7 @@ autogenerate again right after `upgrade head` produces an empty migration.
 DuckDB:
 
 - `FixedArray`, `Struct`, `Map`, `Union`, DuckDB scalar types (`UInt8`–`UInt64`,
-  `HugeInteger`, `VarInt`, `TimestampNs`, `TimeNs`, `Variant`, `Geometry`), and
+  `HugeInteger`, `VarInt`, `TimestampNs`, `TimestampTzNs`, `TimeNs`, `Variant`, `Geometry`), and
   `ARRAY` columns containing them render using `duckdb_sqlalchemy.datatypes` in
   the migration, and the file adds `import duckdb_sqlalchemy.datatypes`.
 - With `compare_type=True` (Alembic's default), a nested type whose fields
