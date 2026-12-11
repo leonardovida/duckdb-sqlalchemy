@@ -106,6 +106,16 @@ DuckDB:
 - Batch recreation leaves generated (`Computed`) columns out of the copy of
   the rows. DuckDB computes them in the new table.
 
+### Tables with triggers
+
+On DuckDB 2.0 and newer, online batch recreation stops with a
+`CommandError` listing the triggers that would be lost. This includes
+automatic recreation for indexed tables. Review the definitions with
+[`inspect(conn).get_triggers("items")`](types-and-caveats#triggers), drop
+the triggers explicitly in the migration, then recreate them after the
+batch using the new column names. Ordinary in-place changes can proceed.
+Offline scripts and DuckDB 1.x clients cannot check the trigger catalog.
+
 ## Adding constraints to existing tables
 
 DuckDB cannot add or drop UNIQUE, FOREIGN KEY, or CHECK constraints on an

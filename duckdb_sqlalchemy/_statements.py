@@ -53,23 +53,60 @@ SIDE_EFFECT_FUNCTION_PATTERN = re.compile(
 DOLLAR_QUOTE_PATTERN = re.compile(r"\$(?:[^\W\d]\w*)?\$")
 
 
+_LINE_END = re.compile(r"[\r\n]")
+
+
+def _skip_sql_space(sql: str, index: int, *, separators: bool = False) -> int:
+    """Skip whitespace and comments, returning -1 for an unclosed block."""
+    while index < len(sql):
+        if sql[index].isspace() or (separators and sql[index] == ";"):
+            index += 1
+        elif sql.startswith("--", index):
+            end = _LINE_END.search(sql, index + 2)
+            if end is None:
+                return len(sql)
+            index = end.end()
+        elif sql.startswith("/*", index):
+            nesting = 1
+            index += 2
+            while index < len(sql) and nesting:
+                if sql.startswith("/*", index):
+                    nesting += 1
+                    index += 2
+                elif sql.startswith("*/", index):
+                    nesting -= 1
+                    index += 2
+                else:
+                    index += 1
+            if nesting:
+                return -1
+        else:
+            break
+    return index
+
+
 def _strip_leading_sql_comments(statement: str) -> str:
-    sql = statement.lstrip()
-    while sql:
-        if sql.startswith("--"):
-            newline_index = sql.find("\n")
-            if newline_index == -1:
-                return ""
-            sql = sql[newline_index + 1 :].lstrip()
-            continue
-        if sql.startswith("/*"):
-            comment_end = sql.find("*/", 2)
-            if comment_end == -1:
-                return ""
-            sql = sql[comment_end + 2 :].lstrip()
-            continue
-        break
-    return sql
+    index = _skip_sql_space(statement, 0)
+    return statement[index:] if index >= 0 else ""
+
+
+_TRANSACTION_END = re.compile(r"(commit|end|rollback|abort)\b")
+_TRANSACTION_QUALIFIER = re.compile(r"(?:work|transaction)\b")
+
+
+def _transaction_end(sql: str) -> str | None:
+    """Recognize only a standalone transaction end in normalized SQL."""
+    if not sql.startswith(("commit", "end", "rollback", "abort", "--", "/*", ";")):
+        return None
+    index = _skip_sql_space(sql, 0, separators=True)
+    if index < 0 or not (command := _TRANSACTION_END.match(sql, index)):
+        return None
+    index = _skip_sql_space(sql, command.end())
+    if index >= 0 and (qualifier := _TRANSACTION_QUALIFIER.match(sql, index)):
+        index = _skip_sql_space(sql, qualifier.end())
+    if index >= 0 and sql.startswith(";", index):
+        index = _skip_sql_space(sql, index, separators=True)
+    return command[1] if index == len(sql) else None
 
 
 def _has_additional_sql_statement(statement: str) -> bool:
@@ -89,23 +126,13 @@ def _has_additional_sql_statement(statement: str) -> bool:
                 index += 1
                 break
             continue
-        if statement.startswith("--", index):
-            newline_index = statement.find("\n", index + 2)
-            if newline_index == -1:
-                return False
-            index = newline_index + 1
-            continue
-        if statement.startswith("/*", index):
-            comment_end = statement.find("*/", index + 2)
-            if comment_end == -1:
-                return False
-            index = comment_end + 2
+        if statement.startswith(("--", "/*"), index):
+            index = _skip_sql_space(statement, index)
+            if index < 0:
+                return True
             continue
         if char == ";":
-            remainder = _strip_leading_sql_comments(statement[index + 1 :])
-            while remainder.startswith(";"):
-                remainder = _strip_leading_sql_comments(remainder[1:])
-            return bool(remainder)
+            return _skip_sql_space(statement, index, separators=True) != len(statement)
         index += 1
     return False
 
@@ -160,24 +187,9 @@ def _top_level_sql_words(statement: str) -> list[str]:
     depth = 0
     index = 0
     while index < len(statement):
-        if statement.startswith("--", index):
-            end = statement.find("\n", index + 2)
-            if end < 0:
-                break
-            index = end + 1
-        elif statement.startswith("/*", index):
-            nesting = 1
-            index += 2
-            while index < len(statement) and nesting:
-                if statement.startswith("/*", index):
-                    nesting += 1
-                    index += 2
-                elif statement.startswith("*/", index):
-                    nesting -= 1
-                    index += 2
-                else:
-                    index += 1
-            if nesting:
+        if statement.startswith(("--", "/*"), index):
+            index = _skip_sql_space(statement, index)
+            if index < 0:
                 return []
         elif statement[index] in "'\"":
             quote = statement[index]

@@ -313,6 +313,7 @@ def test_reflecting_a_schema_resolves_its_relations_once(
     # One listing of the schema's tables, and one lookup of the tables to reflect.
     assert len(relation_lookups) <= 2
     assert len(name_resolutions) <= 2
+    assert sum("duckdb_columns()" in s for s in statements) == 1
 
 
 def test_reflecting_a_table_reads_its_constraints_once(
@@ -396,3 +397,41 @@ def test_a_table_created_after_a_failed_lookup_reflects_on_the_same_inspector(
             constraint["column_names"]
             for constraint in inspector.get_unique_constraints("late")
         ] == [["n"]]
+
+
+def test_column_spellings_follow_catalog_and_schema_and_clear_with_inspector(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE SCHEMA other")
+        inspector = inspect(conn)
+        for namespace, parent, key, value in (
+            ("main", "Parent", "ID", "Label"),
+            ("other", "PARENT", "Id", "LABEL"),
+        ):
+            conn.exec_driver_sql(
+                f"CREATE TABLE {namespace}.{parent} ({key} INT PRIMARY KEY)"
+            )
+            conn.exec_driver_sql(
+                f"CREATE TABLE {namespace}.child (pid INT REFERENCES {namespace}.parent(id), {value} INT)"
+            )
+            conn.exec_driver_sql(f"CREATE INDEX ix ON {namespace}.child(label)")
+            requested = ["parent", "CHILD"]
+            columns = inspector.get_multi_columns(
+                schema=namespace, filter_names=requested
+            )
+            assert columns[(namespace, "parent")][0]["name"] == key
+            (fk,) = inspector.get_foreign_keys("child", schema=namespace)
+            assert fk["referred_table"] == parent
+            assert fk["referred_columns"] == [key]
+            assert inspector.get_indexes("child", schema=namespace)[0][
+                "column_names"
+            ] == [value]
+
+        conn.exec_driver_sql("DROP TABLE main.child")
+        conn.exec_driver_sql("CREATE TABLE main.child (lAbel INT)")
+        conn.exec_driver_sql("CREATE INDEX ix2 ON main.child(label)")
+        inspector.clear_cache()
+        assert inspector.get_indexes("child", schema="main")[0]["column_names"] == [
+            "lAbel"
+        ]

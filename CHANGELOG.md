@@ -8,6 +8,12 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Support MotherDuck session context at connection time for secure views. Pass a string mapping to `create_motherduck_engine(session_context=..., database=...)` or use dotted URL keys. Engine helpers omit context from their labels.
+- Add `inspect(conn).get_triggers(table_name, schema=...)` on DuckDB 2.0 and newer. Online Alembic batch migrations stop before replacing a table with triggers so they cannot silently remove them.
+- Fix autoincrement table creation with `schema_translate_map` on SQLAlchemy 2.0.59 and 2.1.10 ([#244](https://github.com/leonardovida/duckdb-sqlalchemy/issues/244)). With `implicit_returning=False`, inserts use the full sequence name even for long identifiers and schemas containing apostrophes.
+- Keep subsequent writes in the SQLAlchemy transaction after a standalone raw `COMMIT`, `END`, `ROLLBACK` or `ABORT` with SQL comments or extra separators.
+- Reuse reflected column names for indexes and foreign keys. A full schema lookup can read `duckdb_columns()` once instead of three times.
+
 ## [2.0.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.2...v2.0.1) (2026-12-04)
 
 ### Highlights

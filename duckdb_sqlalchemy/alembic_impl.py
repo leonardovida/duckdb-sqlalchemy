@@ -28,6 +28,7 @@ from sqlalchemy import types as sqltypes
 from sqlalchemy.ext.compiler import compiles
 
 from . import (
+    DuckDBInspector,
     _column_needs_implicit_sequence,
     _implicit_sequence_ddl_name,
     _strip_enclosing_parentheses,
@@ -80,6 +81,25 @@ class DuckDBImpl(DefaultImpl):
     transactional_ddl = True
 
     def prep_table_for_batch(self, batch_impl: Any, table: Any) -> None:
+        # Inspector methods take physical names, even on a connection with
+        # schema_translate_map. Inspect the same table the batch will drop.
+        inspector = None
+        source_schema = table.schema
+        if not self.as_sql:
+            assert self.connection is not None
+            inspector = inspect(self.connection)
+            assert isinstance(inspector, DuckDBInspector)
+            source_schema = self.connection.schema_for_object(table)
+        # Replacing a table implicitly drops its triggers. Replaying the
+        # catalog SQL cannot safely account for renamed or removed columns.
+        if inspector is not None and duckdb_version >= Version("2.0.0.dev0"):
+            triggers = inspector.get_triggers(table.name, schema=source_schema)
+            if triggers:
+                names = ", ".join(trigger["name"] for trigger in triggers)
+                raise alembic.util.CommandError(
+                    f"Recreating {table.fullname!r} would drop triggers: {names}. "
+                    "Drop them explicitly before the batch and recreate them afterwards."
+                )
         new_table = batch_impl.new_table
         # DuckDB computes generated columns and rejects values for them, so
         # the copy into the new table leaves them out.
@@ -89,11 +109,9 @@ class DuckDBImpl(DefaultImpl):
         # Alembic builds the new table without the table comment.
         if new_table.comment is None:
             comment = table.comment
-            if comment is None and not self.as_sql:
-                inspector = inspect(self.connection)
-                assert inspector is not None
+            if comment is None and inspector is not None:
                 comment = inspector.get_table_comment(
-                    table.name, schema=table.schema
+                    table.name, schema=source_schema
                 ).get("text")
             new_table.comment = comment
         implicit = [
@@ -119,11 +137,10 @@ class DuckDBImpl(DefaultImpl):
                 if _column_needs_implicit_sequence(column)
             }
         else:
-            inspector = inspect(self.connection)
             assert inspector is not None
             defaults = {
                 column["name"]: column["default"]
-                for column in inspector.get_columns(table.name, schema=table.schema)
+                for column in inspector.get_columns(table.name, schema=source_schema)
             }
         source_names = {
             column.name: name for name, column in batch_impl.columns.items()

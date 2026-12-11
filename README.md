@@ -13,7 +13,7 @@ Build queries with Python, reflect existing tables, and work with analytical dat
 ## What you can do
 
 - **Query DuckDB with SQLAlchemy Core or ORM.** Use in-memory databases or persistent DuckDB files with Python query expressions, models, and sessions.
-- **Connect to MotherDuck.** Configure authentication, database attachment, connection pooling, and read scaling through the same dialect.
+- **Connect to MotherDuck.** Configure authentication, database attachment, [tenant context](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#session-context), connection pooling, and read scaling through the same dialect.
 - **Work with pandas and Apache Arrow.** Read SQL results into DataFrames or Arrow tables and load data with bulk insert and COPY helpers.
 - **Query analytical files.** Compose SQLAlchemy queries over Parquet and CSV table functions, or query across attached databases.
 - **Inspect existing schemas.** Reflect tables, views, columns, and constraints into SQLAlchemy metadata. See the [type support and caveats](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html) for limitations.
@@ -162,7 +162,7 @@ What is tested:
   - SQLAlchemy and DuckDB prereleases (informational)
   - correctness-checked benchmark results
 - **MotherDuck:** real MotherDuck checks run weekly with DuckDB 1.5.x and 2.0.1 clients in a separate workflow, which fails when service credentials are not configured.
-- **Local only:** the full `nox -s tests` matrix (DuckDB 1.3.0–2.0.1 against SQLAlchemy 2.0.0, 2.0.58, and 2.1.9).
+- **Local only:** the full `nox -s tests` matrix (DuckDB 1.3.0–2.0.1 against SQLAlchemy 2.0.0, 2.0.59, and 2.1.10).
 
 See the [test configuration](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/noxfile.py), [CI runs](https://github.com/leonardovida/duckdb-sqlalchemy/actions), and [known caveats](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html) for the scope of these checks.
 

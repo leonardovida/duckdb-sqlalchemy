@@ -89,6 +89,7 @@ from ._statements import (
     _is_transient_error,
     _strip_leading_sql_comments,
     _top_level_sql_words,
+    _transaction_end,
 )
 from ._supports import has_comment_support
 from ._validation import validate_extension_name
@@ -331,6 +332,16 @@ class DuckDBInspector(PGInspector):
         with self._operation_context() as conn:
             dialect = cast("Dialect", self.dialect)
             return dialect.get_enums(conn, schema, info_cache=self.info_cache)
+
+    def get_triggers(
+        self, table_name: str, schema: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        """List the triggers on a table, including DuckDB's SQL for each one."""
+        with self._operation_context() as conn:
+            dialect = cast("Dialect", self.dialect)
+            return dialect.get_triggers(
+                conn, table_name, schema, info_cache=self.info_cache
+            )
 
     def get_check_constraints(
         self, table_name: str, schema: Optional[str] = None, **kw: Any
@@ -694,12 +705,6 @@ _BEGIN_TRANSACTION_ISOLATION_RE = re.compile(
     r"^begin\s+(?:transaction\s+)?isolation\s+level\s+"
     r"(?:serializable|repeatable\s+read|read\s+committed|read\s+uncommitted)$"
 )
-# Raw statements that end the transaction, with PostgreSQL's optional WORK or
-# TRANSACTION keyword: COMMIT, END, ROLLBACK and ABORT.
-_COMMIT_STATEMENT_RE = re.compile(r"(?:commit|end)(?:\s+(?:work|transaction))?\s*")
-_ROLLBACK_STATEMENT_RE = re.compile(
-    r"(?:rollback|abort)(?:\s+(?:work|transaction))?\s*"
-)
 _NO_ACTIVE_TRANSACTION_ROLLBACK = (
     "TransactionContext Error: cannot rollback - no transaction is active"
 )
@@ -940,13 +945,12 @@ class CursorWrapper:
         norm = statement.strip().lower().rstrip(";")
         # A raw COMMIT or ROLLBACK (ipython-sql sends COMMIT) ends DuckDB's
         # transaction behind SQLAlchemy's back; keep the two in step.
-        if _COMMIT_STATEMENT_RE.fullmatch(norm):
-            self.__connection_wrapper._end_transaction(commit=True)
+        if command := _transaction_end(norm):
+            self.__connection_wrapper._end_transaction(
+                commit=command in {"commit", "end"}
+            )
             return
-        elif _ROLLBACK_STATEMENT_RE.fullmatch(norm):
-            self.__connection_wrapper._end_transaction(commit=False)
-            return
-        elif _BEGIN_TRANSACTION_ISOLATION_RE.fullmatch(norm):
+        if _BEGIN_TRANSACTION_ISOLATION_RE.fullmatch(norm):
             self.__connection_wrapper._begin()
             return
         self.__connection_wrapper._count_statement()
@@ -1336,14 +1340,13 @@ class DuckDBExecutionContext(_PGExecutionContext):
         )
 
     def get_insert_default(self, column: Any) -> Any:
-        # Without RETURNING, PostgreSQL's context draws the key itself from the
-        # <table>_<column>_seq it expects a SERIAL column to have, so draw it
-        # from the sequence duckdb_sequence_name chose instead.
-        name = _sequence_name_option(column)
-        if name is None or not _column_needs_implicit_sequence(column):
+        # PostgreSQL truncates generated SERIAL names and older releases
+        # interpolate schema names directly into the nextval literal. Use
+        # the same full sequence name and quoting as DuckDB's DDL.
+        if not _column_needs_implicit_sequence(column):
             return super().get_insert_default(column)
         preparer = self.identifier_preparer
-        qualified = preparer.quote(name)
+        qualified = preparer.quote(_implicit_sequence_name(column))
         schema = self.connection.schema_for_object(column.table)
         if schema:
             qualified = f"{preparer.quote_schema(schema)}.{qualified}"
@@ -1650,18 +1653,28 @@ def _implicit_sequence_name(column: Any) -> str:
     return name
 
 
-def _implicit_sequence_ddl_name(preparer: IdentifierPreparer, column: Any) -> str:
+def _implicit_sequence_ddl_name(
+    preparer: IdentifierPreparer,
+    column: Any,
+    schema_translate_map: Optional[Mapping[Any, Any]] = None,
+) -> str:
     name = preparer.quote(_implicit_sequence_name(column))
-    # schema_for_object renders a schema_translate_map placeholder when the
-    # preparer translates schemas, like the table name in the same DDL
     schema = preparer.schema_for_object(column.table)
-    if schema:
-        name = f"{preparer.quote_schema(schema)}.{name}"
-    return name
+    if not schema:
+        return name
+    prefix = preparer.quote_schema(schema)
+    if schema_translate_map:
+        # DDL is compiled per execution. Resolve the schema before quoting
+        # nextval's string argument so apostrophes in the physical name are
+        # escaped and SQLAlchemy never receives a placeholder in a literal.
+        prefix = preparer._render_schema_translates(prefix, dict(schema_translate_map))
+    return f"{prefix}.{name}"
 
 
 def _uses_reflected_implicit_sequence(
-    preparer: IdentifierPreparer, column: Any
+    preparer: IdentifierPreparer,
+    column: Any,
+    schema_translate_map: Optional[Mapping[Any, Any]] = None,
 ) -> bool:
     """Whether a reflected default is ``nextval`` of this column's implicit sequence.
 
@@ -1675,7 +1688,9 @@ def _uses_reflected_implicit_sequence(
     default = arg if isinstance(arg, str) else getattr(arg, "text", None)
     if not isinstance(default, str):
         return False
-    name = _implicit_sequence_ddl_name(preparer, column).replace("'", "''")
+    name = _implicit_sequence_ddl_name(preparer, column, schema_translate_map).replace(
+        "'", "''"
+    )
     return default.strip() == f"nextval('{name}')"
 
 
@@ -1700,7 +1715,10 @@ def _execute_implicit_sequence_ddl(
         preparer = preparer._with_schema_translate(schema_translate_map)
     for column in target.columns:
         if _column_needs_implicit_sequence(column) or (
-            include_reflected and _uses_reflected_implicit_sequence(preparer, column)
+            include_reflected
+            and _uses_reflected_implicit_sequence(
+                preparer, column, schema_translate_map
+            )
         ):
             prefix = statement_prefix
             if (
@@ -1708,11 +1726,8 @@ def _execute_implicit_sequence_ddl(
                 and _sequence_name_option(column) is not None
             ):
                 prefix = named_statement_prefix
-            statement = f"{prefix} {_implicit_sequence_ddl_name(preparer, column)}"
-            if schema_translate_map:
-                statement = preparer._render_schema_translates(
-                    statement, schema_translate_map
-                )
+            name = _implicit_sequence_ddl_name(preparer, column, schema_translate_map)
+            statement = f"{prefix} {name}"
             if mock:
                 connection.execute(sa_schema.DDL(statement.replace("%", "%%")))
             else:
@@ -1793,7 +1808,9 @@ class DuckDBDDLCompiler(PGDDLCompiler):
         colspec += " " + self.dialect.type_compiler_instance.process(
             column.type, type_expression=column
         )
-        seq_name = _implicit_sequence_ddl_name(self.preparer, column)
+        seq_name = _implicit_sequence_ddl_name(
+            self.preparer, column, self.schema_translate_map
+        )
         colspec += " DEFAULT nextval(%s)" % self.sql_compiler.render_literal_value(
             seq_name, sqltypes.String()
         )
@@ -2602,16 +2619,6 @@ class Dialect(PGDialect_psycopg2):
         )
         return bool(rows)
 
-    def _duckdb_columns(
-        self, connection: "Connection", table_name: str, schema: Optional[str]
-    ) -> Optional[List[Dict[str, Any]]]:
-        rows = self._duckdb_column_rows(
-            connection, schema=schema, filter_names=[table_name]
-        )
-        if not rows:
-            return None
-        return self._duckdb_columns_from_rows(connection, rows)[table_name]
-
     def _duckdb_reflection_stmt(
         self,
         relation: str,
@@ -2739,46 +2746,41 @@ class Dialect(PGDialect_psycopg2):
     def _duckdb_column_rows(
         self,
         connection: "Connection",
-        schema: Optional[str] = None,
-        filter_names: Optional[Collection[str]] = None,
+        schema: Optional[str],
+        filter_names: Collection[str],
+        info_cache: Optional[Dict[Any, Any]],
+        relations: Optional[Mapping[str, Tuple[str, str]]] = None,
     ) -> List[Dict[str, Any]]:
+        # The filter join replaces table_name with the requested spelling.
+        # Keep the original as well for foreign keys that refer to this table.
         stmt, params = self._duckdb_reflection_stmt(
-            "duckdb_columns()",
-            (
-                "database_name, schema_name, table_name, column_name, column_default, "
-                "is_nullable, data_type, data_type_id, comment, column_index"
-            ),
+            "(SELECT *, table_name AS catalog_table_name FROM duckdb_columns())",
+            "database_name, schema_name, table_name, catalog_table_name, "
+            "column_name, column_default, is_nullable, data_type, data_type_id, "
+            "comment, column_index",
             schema=schema,
             filter_names=filter_names,
             include_internal_filter=True,
             suffix="ORDER BY table_name, column_index",
         )
-        return self._execute_visible_duckdb_relation_rows(
-            connection, stmt, params, schema
-        )
-
-    def _duckdb_tables(
-        self,
-        connection: "Connection",
-        schema: Optional[str] = None,
-        filter_names: Optional[Collection[str]] = None,
-    ) -> Dict[str, Tuple[str, str]]:
-        """Map each table name to the (database, schema) it resolves to."""
-        stmt, params = self._duckdb_reflection_stmt(
-            "duckdb_tables()",
-            "database_name, schema_name, table_name",
-            schema=schema,
-            filter_names=filter_names,
-            include_internal_filter=True,
-            suffix="ORDER BY table_name",
-        )
-        rows = self._execute_visible_duckdb_relation_rows(
-            connection, stmt, params, schema
-        )
-        return {
-            row["table_name"]: (row["database_name"], row["schema_name"])
-            for row in rows
-        }
+        result = connection.execute(stmt, params).mappings()
+        if relations is None:
+            rows = self._visible_duckdb_relation_rows(
+                connection, [dict(row) for row in result], schema
+            )
+        else:
+            rows = [
+                dict(row)
+                for row in self._rows_for_reflected_relations(result, relations)
+            ]
+        if info_cache is not None:
+            spellings = info_cache.setdefault("_duckdb_column_spellings", {})
+            for row in rows:
+                name = row["catalog_table_name"]
+                key = (row["database_name"], row["schema_name"], name.lower())
+                column = row["column_name"]
+                spellings.setdefault(key, (name, {}))[1][column.lower()] = column
+        return rows
 
     def _duckdb_relation_rows(
         self,
@@ -2812,7 +2814,7 @@ class Dialect(PGDialect_psycopg2):
             schema=schema,
             # Temporary relations belong to the temp catalog. A listing must
             # include that catalog before applying the requested scope.
-            filter_names=[] if filter_names == [] else filter_names,
+            filter_names=filter_names,
             include_internal_filter=True,
             include_temporary=(
                 schema is None
@@ -2861,33 +2863,6 @@ class Dialect(PGDialect_psycopg2):
                 connection, schema, filter_names, scope, kind, info_cache
             )
         }
-
-    def _duckdb_view_relations(
-        self,
-        connection: "Connection",
-        schema: Optional[str] = None,
-        filter_names: Optional[Collection[str]] = None,
-    ) -> set[Tuple[str, str, str]]:
-        stmt, params = self._duckdb_reflection_stmt(
-            "(SELECT database_name, schema_name, view_name AS table_name, internal "
-            "FROM duckdb_views())",
-            "database_name, schema_name, table_name",
-            schema=schema,
-            filter_names=filter_names,
-            include_internal_filter=True,
-        )
-        return {
-            (row["database_name"], row["schema_name"], row["table_name"])
-            for row in connection.execute(stmt, params).mappings()
-        }
-
-    def _duckdb_table_names(
-        self,
-        connection: "Connection",
-        schema: Optional[str] = None,
-        filter_names: Optional[Collection[str]] = None,
-    ) -> List[str]:
-        return list(self._duckdb_tables(connection, schema, filter_names))
 
     def _rows_for_reflected_relations(
         self,
@@ -2949,27 +2924,26 @@ class Dialect(PGDialect_psycopg2):
                 info_cache[cache_key] = by_type
         return dict(by_type.get(constraint_type, {}))
 
-    def _referenced_relations(
+    def _column_spellings(
         self,
         connection: "Connection",
-        tables: Mapping[str, Tuple[str, str]],
-        foreign_key_rows: Mapping[str, List[Dict[str, Any]]],
+        wanted: Set[Tuple[str, str, str]],
+        info_cache: Optional[Dict[Any, Any]],
     ) -> Dict[Tuple[str, str, str], Tuple[str, Dict[str, str]]]:
-        """Catalog spelling of the tables and columns foreign keys reference.
+        """Resolve index and FK identifiers to their catalog spelling.
 
-        Keys are ``(database, schema, lower(table))`` of the referenced table,
-        which shares the child's database and schema. Values hold the table's
-        own name and a map of lower-cased column names to their spelling.
+        Column reflection usually populated this Inspector's lookup already.
+        A standalone lookup or a reference outside the reflected set needs
+        one query for the remaining tables. Never cache a miss.
         """
-        names = sorted(
-            {
-                row["referenced_table"].lower()
-                for table_rows in foreign_key_rows.values()
-                for row in table_rows
-            }
+        spellings = (
+            info_cache.setdefault("_duckdb_column_spellings", {})
+            if info_cache is not None
+            else {}
         )
-        if not names:
-            return {}
+        missing = wanted.difference(spellings)
+        if not missing:
+            return spellings
         result = connection.execute(
             text(
                 "SELECT database_name, schema_name, table_name, column_name "
@@ -2977,17 +2951,13 @@ class Dialect(PGDialect_psycopg2):
                 "WHERE lower(table_name) IN "
                 "(SELECT unnest(CAST(:names AS VARCHAR[])))"
             ),
-            {"names": names},
+            {"names": sorted({key[2] for key in missing})},
         )
-        wanted = {tables[table_name] for table_name in foreign_key_rows}
-        referenced: Dict[Tuple[str, str, str], Tuple[str, Dict[str, str]]] = {}
-        for database_name, schema_name, table_name, column_name in result:
-            if (database_name, schema_name) not in wanted:
-                continue
-            key = (database_name, schema_name, table_name.lower())
-            entry = referenced.setdefault(key, (table_name, {}))
-            entry[1][column_name.lower()] = column_name
-        return referenced
+        for database, schema, table, column in result:
+            key = (database, schema, table.lower())
+            if key in missing:
+                spellings.setdefault(key, (table, {}))[1][column.lower()] = column
+        return spellings
 
     def _duckdb_enum_rows(
         self, connection: "Connection", type_ids: Collection[Any]
@@ -3129,28 +3099,6 @@ class Dialect(PGDialect_psycopg2):
         if value.startswith('"') and value.endswith('"'):
             return value[1:-1].replace('""', '"')
         return None
-
-    def _canonical_column_names(
-        self,
-        connection: "Connection",
-        relations: Mapping[str, Tuple[str, str]],
-        table_names: Collection[str],
-    ) -> Dict[str, Dict[str, str]]:
-        """Map each table's lower-cased column names to their catalog spelling."""
-        if not table_names:
-            return {}
-        stmt, params = self._duckdb_reflection_stmt(
-            "duckdb_columns()",
-            "database_name, schema_name, table_name, column_name",
-            schema=None,
-            filter_names=list(table_names),
-        )
-        columns: Dict[str, Dict[str, str]] = defaultdict(dict)
-        for row in self._rows_for_reflected_relations(
-            connection.execute(stmt, params).mappings(), relations
-        ):
-            columns[row["table_name"]][row["column_name"].lower()] = row["column_name"]
-        return columns
 
     def _reflect_duckdb_index_expressions(
         self,
@@ -3504,13 +3452,45 @@ class Dialect(PGDialect_psycopg2):
         ]
 
     @cache  # type: ignore[call-arg]
+    def get_triggers(
+        self,
+        connection: "Connection",
+        table_name: str,
+        schema: Optional[str] = None,
+        **kw: Any,
+    ) -> List[Dict[str, Any]]:
+        if self.capabilities.version < Version("2.0.0.dev0"):
+            raise NotImplementedError("Trigger reflection requires DuckDB 2.0 or newer")
+        # Resolve the relation first. A temp table without triggers can hide
+        # a persistent table with triggers, and vice versa.
+        tables = self._duckdb_relations(
+            connection, schema, [table_name], info_cache=kw.get("info_cache")
+        )
+        if table_name not in tables:
+            raise NoSuchTableError(table_name)
+        database, resolved_schema = tables[table_name]
+        rows = connection.execute(
+            text(
+                "SELECT trigger_name AS name, action_timing AS timing, "
+                "event_manipulation AS event, columns, for_each, comment, sql "
+                "FROM duckdb_triggers() WHERE database_name = :database "
+                "AND schema_name = :schema AND lower(table_name) = lower(:table) "
+                "ORDER BY lower(trigger_name)"
+            ),
+            {"database": database, "schema": resolved_schema, "table": table_name},
+        )
+        return [dict(row) for row in rows.mappings()]
+
+    @cache  # type: ignore[call-arg]
     def get_columns(  # type: ignore[no-untyped-def]
         self, connection: "Connection", table_name: str, schema=None, **kw: "Any"
     ):
-        columns = self._duckdb_columns(connection, table_name, schema)
-        if columns is None:
+        rows = self._duckdb_column_rows(
+            connection, schema, [table_name], kw.get("info_cache")
+        )
+        if not rows:
             raise NoSuchTableError(table_name)
-        return columns
+        return self._duckdb_columns_from_rows(connection, rows)[table_name]
 
     @cache  # type: ignore[call-arg]
     def get_pk_constraint(
@@ -3589,7 +3569,15 @@ class Dialect(PGDialect_psycopg2):
         rows = self._duckdb_constraint_rows(
             connection, "FOREIGN KEY", tables, kw.get("info_cache")
         )
-        referenced = self._referenced_relations(connection, tables, rows)
+        referenced = self._column_spellings(
+            connection,
+            {
+                (*tables[name], row["referenced_table"].lower())
+                for name, constraints in rows.items()
+                for row in constraints
+            },
+            kw.get("info_cache"),
+        )
         # DuckDB foreign keys stay within the resolved child's schema.
         referred_schemas: Dict[str, Optional[str]] = {}
         if rows and schema is None:
@@ -3778,8 +3766,13 @@ class Dialect(PGDialect_psycopg2):
                 connection.execute(stmt, params).mappings(), tables
             )
         )
-        table_columns = self._canonical_column_names(
-            connection, tables, {row["table_name"] for row in index_rows}
+        table_columns = self._column_spellings(
+            connection,
+            {
+                (row["database_name"], row["schema_name"], row["table_name"].lower())
+                for row in index_rows
+            },
+            kw.get("info_cache"),
         )
         for row in index_rows:
             expressions, column_names = self._reflect_duckdb_index_expressions(
@@ -3787,7 +3780,8 @@ class Dialect(PGDialect_psycopg2):
             )
             # Index DDL keeps the identifiers as written. DuckDB matches them
             # to columns case-insensitively, so report the column's own name.
-            columns = table_columns.get(row["table_name"], {})
+            key = (row["database_name"], row["schema_name"], row["table_name"].lower())
+            _, columns = table_columns.get(key, (None, {}))
             column_names = [
                 None if name is None else columns.get(name.lower())
                 for name in column_names
@@ -4332,21 +4326,9 @@ class Dialect(PGDialect_psycopg2):
         )
         if not relations:
             return iter(())
-        stmt, params = self._duckdb_reflection_stmt(
-            "duckdb_columns()",
-            "database_name, schema_name, table_name, column_name, column_default, "
-            "is_nullable, data_type, data_type_id, comment, column_index",
-            schema=None,
-            filter_names=list(relations),
-            include_internal_filter=True,
-            suffix="ORDER BY table_name, column_index",
+        rows = self._duckdb_column_rows(
+            connection, None, list(relations), kw.get("info_cache"), relations
         )
-        rows = [
-            dict(row)
-            for row in self._rows_for_reflected_relations(
-                connection.execute(stmt, params).mappings(), relations
-            )
-        ]
         columns = self._duckdb_columns_from_rows(connection, rows)
         schema_key = self._reflection_schema_key(schema)
         return (
