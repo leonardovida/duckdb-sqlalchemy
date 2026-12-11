@@ -17,11 +17,13 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
-- **MotherDuck session context**. The dialect passes `session_context`, `motherduck_session_context` and `session_context.<key>` at startup. Use an updated extension on DuckDB 1.5.6 or newer and one engine per context. Earlier clients, conflicting parameter forms and rotating paths with different contexts raise `ValueError`. Engine helpers omit context from their URL labels. See [session context](motherduck#session-context).
-- **Trigger inspection and Alembic**. DuckDB 2.0 and newer expose [`get_triggers()`](types-and-caveats#triggers). Online Alembic operations that rebuild a table with triggers now raise `CommandError` before losing the triggers. Drop and recreate them explicitly around the batch. Offline migrations cannot perform this check.
-- **Autoincrement in translated schemas**. On SQLAlchemy 2.0.59 and 2.1.10, implicit sequences work with `schema_translate_map` again. Inserts without `RETURNING` also use the full generated sequence name without PostgreSQL truncation. No model changes are needed. [#244](https://github.com/leonardovida/duckdb-sqlalchemy/issues/244)
-- **Commented transaction commands**. Standalone raw transaction ends surrounded by comments or extra semicolons start a new DuckDB transaction inside a SQLAlchemy transaction. Later writes previously committed immediately. Call `commit()` to retain them.
-- **Inspector cache**. Indexes and foreign keys reuse the column names read by the same Inspector. Call `clear_cache()` after schema changes.
+## [2.0.1.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1) (2026-12-11)
+
+- **MotherDuck session context**. The dialect passes `session_context`, `motherduck_session_context` and `session_context.<key>` at startup. Use an updated extension on DuckDB 1.5.6 or newer and one engine per context. Earlier clients, conflicting parameter forms and rotating paths with different contexts raise `ValueError`. Engine helpers omit context from their URL labels. See [session context](motherduck#session-context). [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- **Trigger inspection and Alembic**. DuckDB 2.0 and newer expose [`get_triggers()`](types-and-caveats#triggers). Online Alembic operations that rebuild a table with triggers now raise `CommandError` before losing the triggers. Drop and recreate them explicitly around the batch. Offline migrations cannot perform this check. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- **Autoincrement in translated schemas**. On SQLAlchemy 2.0.59 and 2.1.10, implicit sequences work with `schema_translate_map` again. Inserts without `RETURNING` also use the full generated sequence name without PostgreSQL truncation. No model changes are needed. [#244](https://github.com/leonardovida/duckdb-sqlalchemy/issues/244) [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- **Commented transaction commands**. Standalone raw transaction ends surrounded by comments or extra semicolons start a new DuckDB transaction inside a SQLAlchemy transaction. Later writes previously committed immediately. Call `commit()` to retain them. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- **Inspector cache**. Indexes and foreign keys reuse the column names read by the same Inspector. Call `clear_cache()` after schema changes. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
 
 ## [2.0.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.2...v2.0.1) (2026-12-04)
 
