@@ -8,11 +8,42 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
-- Support MotherDuck session context at connection time for secure views. Pass a string mapping to `create_motherduck_engine(session_context=..., database=...)` or use dotted URL keys. Engine helpers omit context from their labels.
-- Add `inspect(conn).get_triggers(table_name, schema=...)` on DuckDB 2.0 and newer. Online Alembic batch migrations stop before replacing a table with triggers so they cannot silently remove them.
-- Fix autoincrement table creation with `schema_translate_map` on SQLAlchemy 2.0.59 and 2.1.10 ([#244](https://github.com/leonardovida/duckdb-sqlalchemy/issues/244)). With `implicit_returning=False`, inserts use the full sequence name even for long identifiers and schemas containing apostrophes.
-- Keep subsequent writes in the SQLAlchemy transaction after a standalone raw `COMMIT`, `END`, `ROLLBACK` or `ABORT` with SQL comments or extra separators.
-- Reuse reflected column names for indexes and foreign keys. A full schema lookup can read `duckdb_columns()` once instead of three times.
+## [2.0.1.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1) (2026-12-11)
+
+### Highlights
+
+- MotherDuck engines can now pass tenant context to secure views when they connect. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- Online Alembic migrations stop before a table rebuild would silently remove triggers. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Features
+
+- Pass a string mapping such as `session_context={"tenant": "acme"}` to `create_motherduck_engine()`, or use `session_context.tenant=acme` in the URL. The engine helpers keep context out of their URL labels. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- Inspect triggers on DuckDB 2.0 and newer with `inspect(conn).get_triggers("orders")`. Each result includes the trigger name, timing, event and SQL definition. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Bug Fixes
+
+- Creating an autoincrement key with `schema_translate_map` works again on SQLAlchemy 2.0.59 and 2.1.10. Inserts without `RETURNING` also handle long sequence names and apostrophes in schema names. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245) ([issue #244](https://github.com/leonardovida/duckdb-sqlalchemy/issues/244))
+- Writes after a standalone `COMMIT`, `END`, `ROLLBACK` or `ABORT` with SQL comments or extra separators now stay in the next transaction. Previously those writes could survive a rollback. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Maintenance
+
+- Index and foreign key reflection reuse column names from the same Inspector. The schema benchmark with 50 parent and child pairs now runs six queries instead of eight. Call `clear_cache()` after schema changes. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Tooling and Release
+
+- The local test matrix and lockfile now cover SQLAlchemy 2.0.59 and 2.1.10. Runtime dependency requirements are unchanged. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Compatibility
+
+- Session context needs DuckDB 1.5.6 or newer and an up-to-date MotherDuck extension. Use one engine per context. Rotating paths with different contexts raise `ValueError`. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- On DuckDB 2.x, a batch rebuild of a table with triggers raises `CommandError`. Explicitly drop and recreate the triggers around the batch. Offline migrations cannot check the trigger catalog. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Verification
+
+- The [test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/48889267625) passed across Python 3.10 through 3.15, including SQLAlchemy's dialect suite and installed distribution checks. [Lint and type checks](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/48889267689) passed.
+- Read-only MotherDuck tests passed on DuckDB 1.5.6 and 2.0.1, including two simultaneous connections with different contexts. Trigger migrations were tested on local DuckDB files. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1
 
 ## [2.0.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.2...v2.0.1) (2026-12-04)
 
