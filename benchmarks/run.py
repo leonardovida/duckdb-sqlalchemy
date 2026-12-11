@@ -23,6 +23,7 @@ CASES = [
     "arrow_read",
     "batch_read",
     "reflection",
+    "schema_reflection",
 ]
 
 
@@ -53,6 +54,7 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
         Table,
         create_engine,
         event,
+        inspect,
         text,
     )
 
@@ -90,6 +92,17 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
             for index in range(100):
                 connection.exec_driver_sql(
                     f"CREATE TABLE reflection_{index}(id INTEGER)"
+                )
+        if case == "schema_reflection":
+            for index in range(50):
+                connection.exec_driver_sql(
+                    f"CREATE TABLE Parent{index}(ID INTEGER PRIMARY KEY)"
+                )
+                connection.exec_driver_sql(
+                    f"CREATE TABLE Child{index}(p INTEGER REFERENCES parent{index}(id), Val INTEGER)"
+                )
+                connection.exec_driver_sql(
+                    f"CREATE INDEX idx{index} ON child{index}(val)"
                 )
         query_count = 0
         tracemalloc.start()
@@ -140,6 +153,17 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
                     assert batch.num_rows <= 2048
                     count += batch.num_rows
             assert count == rows
+        elif case == "schema_reflection":
+            inspector = inspect(connection)
+            columns = inspector.get_multi_columns()
+            foreign_keys = inspector.get_multi_foreign_keys()
+            indexes = inspector.get_multi_indexes()
+            assert len(columns) == len(foreign_keys) == len(indexes) == 101
+            for index in range(50):
+                key = (None, f"Child{index}")
+                assert indexes[key][0]["column_names"] == ["Val"]
+                assert foreign_keys[key][0]["referred_table"] == f"Parent{index}"
+                assert foreign_keys[key][0]["referred_columns"] == ["ID"]
         else:
             names = [f"reflection_{i}" for i in range(100)] + ["absent"]
             reflected = dict(connection.dialect.has_multi_table(connection, names))
@@ -151,7 +175,7 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
         _, python_peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
         measured_queries = query_count
-        if not case.endswith("read") and case != "reflection":
+        if not case.endswith("read") and not case.endswith("reflection"):
             assert connection.execution_options(duckdb_arrow=False).exec_driver_sql(
                 "SELECT count(*), min(id), max(id), sum(id) FROM benchmark_data"
             ).one() == (

@@ -158,6 +158,30 @@ inspector.get_foreign_keys("orders", schema="analytics.main")
 inspector.has_schema("analytics.staging")
 ```
 
+### Triggers
+
+On DuckDB 2.0 and newer, including MotherDuck with the 2.0.1 client,
+inspect triggers separately from SQLAlchemy table metadata.
+
+```python
+from sqlalchemy import inspect
+
+for trigger in inspect(conn).get_triggers("orders", schema="main"):
+    print(trigger["name"], trigger["event"], trigger["sql"])
+```
+
+Each dictionary includes `name`, `timing`, `event`, `columns`, `for_each`,
+`comment` and `sql`. The list is empty for a table without triggers.
+Call `inspector.clear_cache()` after DDL. Recreating a reflected table
+does not copy its triggers. [Alembic](alembic#tables-with-triggers) checks
+for them before an online batch rebuild.
+
+DuckDB 2.0.1 rejects `RETURNING` on tables with `FOR EACH ROW` triggers.
+Declare the table with `implicit_returning=False` and omit explicit
+`.returning(...)` on writes. A statement-level trigger fires once per SQL
+statement. A bulk `INSERT ... SELECT` can therefore fire it fewer times
+than individual inserts.
+
 ### Constraint names
 
 DuckDB names every constraint itself (`child_parent_id_id_fkey`,
@@ -239,7 +263,9 @@ A raw `COMMIT`, `END`, `ROLLBACK` or `ABORT` statement, with or without `WORK`
 or `TRANSACTION`, sent through `exec_driver_sql()` or `text()` inside a
 SQLAlchemy transaction commits or rolls back and begins the next DuckDB
 transaction, as psycopg2 does. Later statements therefore stay in a
-transaction that `commit()` or `rollback()` ends. With
+transaction that `commit()` or `rollback()` ends. Send the transaction command
+as a standalone statement. SQL comments and empty statements around it are
+allowed. With
 `isolation_level="AUTOCOMMIT"` they end a transaction that a raw `BEGIN`
 started, and do nothing when no transaction is active.
 

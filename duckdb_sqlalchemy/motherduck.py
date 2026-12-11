@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import warnings
 from itertools import cycle
 from typing import (
@@ -24,6 +25,7 @@ from sqlalchemy.engine.url import make_url as sa_make_url
 from sqlalchemy.pool import Pool, QueuePool
 
 from ._query import merge_query_mappings, stringify_query_value
+from ._supports import duckdb_version
 
 DBINSTANCE_INACTIVITY_TTL_KEY = "dbinstance_inactivity_ttl"
 MOTHERDUCK_DBINSTANCE_INACTIVITY_TTL_KEY = "motherduck_dbinstance_inactivity_ttl"
@@ -43,6 +45,8 @@ GRPC_LOCAL_SUBCHANNEL_POOL_KEY = "grpc_local_subchannel_pool"
 SHORT_LIVED_TOKEN_KEY = "slt"
 SESSION_HINT_KEY = "session_hint"
 SESSION_NAME_KEY = "session_name"
+SESSION_CONTEXT_KEY = "session_context"
+MOTHERDUCK_SESSION_CONTEXT_KEY = "motherduck_session_context"
 MOTHERDUCK_SESSION_HINT_KEY = "motherduck_session_hint"
 MOTHERDUCK_SESSION_NAME_KEY = "motherduck_session_name"
 MOTHERDUCK_SAAS_MODE_KEY = "motherduck_saas_mode"
@@ -74,6 +78,8 @@ MOTHERDUCK_PATH_QUERY_KEYS = {
     MOTHERDUCK_CONNECTION_TIMEOUT_KEY,
     SHORT_LIVED_TOKEN_KEY,
     SESSION_NAME_KEY,
+    SESSION_CONTEXT_KEY,
+    MOTHERDUCK_SESSION_CONTEXT_KEY,
     MOTHERDUCK_SESSION_NAME_KEY,
     SESSION_HINT_KEY,
     MOTHERDUCK_SESSION_HINT_KEY,
@@ -190,6 +196,7 @@ PATH_QUERY_ALIASES = (
     (SESSION_HINT_KEY, SESSION_NAME_KEY),
     (MOTHERDUCK_SESSION_HINT_KEY, SESSION_NAME_KEY),
     (MOTHERDUCK_SESSION_NAME_KEY, SESSION_NAME_KEY),
+    (MOTHERDUCK_SESSION_CONTEXT_KEY, SESSION_CONTEXT_KEY),
     (MOTHERDUCK_ATTACH_MODE_KEY, "attach_mode"),
     (MOTHERDUCK_SAAS_MODE_KEY, "saas_mode"),
     (CACHE_BUST_ALIAS_KEY, "cache_buster"),
@@ -197,7 +204,9 @@ PATH_QUERY_ALIASES = (
 )
 # Prefixed spellings that MotherDuck documents as config names in their own
 # right; they are normalized to the URL spelling without a deprecation warning.
-UNDEPRECATED_PATH_QUERY_ALIASES = frozenset({MOTHERDUCK_CONNECTION_TIMEOUT_KEY})
+UNDEPRECATED_PATH_QUERY_ALIASES = frozenset(
+    {MOTHERDUCK_CONNECTION_TIMEOUT_KEY, MOTHERDUCK_SESSION_CONTEXT_KEY}
+)
 
 
 def _normalize_path_query_aliases(path_query: Dict[str, Any]) -> Dict[str, Any]:
@@ -220,7 +229,47 @@ def _normalize_path_query_aliases(path_query: Dict[str, Any]) -> Dict[str, Any]:
             warn_on_alias=warn_on_alias,
             drop_alias=True,
         )
+    context = normalized.get(SESSION_CONTEXT_KEY)
+    if isinstance(context, Mapping):
+        if not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in context.items()
+        ):
+            raise ValueError(
+                "MotherDuck session_context keys and values must be strings"
+            )
+        if len({key.lower() for key in context}) != len(context):
+            raise ValueError(
+                "MotherDuck session_context keys must be unique ignoring case"
+            )
+        # A stable database string lets equivalent contexts share a DuckDB
+        # instance regardless of the order of the input mapping.
+        normalized[SESSION_CONTEXT_KEY] = json.dumps(
+            dict(context), sort_keys=True, separators=(",", ":")
+        )
+    elif context is not None and not isinstance(context, str):
+        raise ValueError(
+            "MotherDuck session_context requires one JSON object or mapping"
+        )
     return normalized
+
+
+def _is_session_context(key: str) -> bool:
+    return key in {
+        SESSION_CONTEXT_KEY,
+        MOTHERDUCK_SESSION_CONTEXT_KEY,
+    } or key.startswith("session_context.")
+
+
+def _validate_context_parameters(pairs: Sequence[Tuple[str, str]]) -> None:
+    keys = [key.lower() for key, _ in pairs if _is_session_context(key)]
+    if not keys:
+        return
+    if len(set(keys)) != len(keys):
+        raise ValueError("MotherDuck session_context keys must be unique ignoring case")
+    if SESSION_CONTEXT_KEY in keys and len(keys) > 1:
+        raise ValueError(
+            "Use either session_context or session_context.<key>, not both"
+        )
 
 
 def _normalize_path_query_mapping(
@@ -260,7 +309,7 @@ def _partition_query(
     for key, value in query.items():
         if key in ignored:
             continue
-        if key in MOTHERDUCK_PATH_QUERY_KEYS:
+        if key in MOTHERDUCK_PATH_QUERY_KEYS or key.startswith("session_context."):
             path_query[key] = value
         else:
             remaining[key] = value
@@ -392,6 +441,7 @@ def _database_with_path_query(
     # must give an equal string whatever order they were passed in.
     base, _, query_string = database.partition("?")
     pairs = sorted(_parse_database_query(query_string), key=lambda pair: pair[0])
+    _validate_context_parameters(pairs)
     return f"{base}?{_format_database_query(pairs)}"
 
 
@@ -426,7 +476,14 @@ def move_path_query_to_database(
     if not is_motherduck_database(database):
         return database
     path_query = extract_path_query_from_config(config)
-    return _database_with_path_query(database, path_query, keep_existing=True)
+    database = _database_with_path_query(database, path_query, keep_existing=True)
+    # Older clients silently ignore the context. Refuse to open an instance
+    # without the tenant information the caller requested.
+    if duckdb_version.release < (1, 5, 6) and any(
+        _is_session_context(key) for key in _database_query_keys(database)
+    ):
+        raise ValueError("MotherDuck session_context requires DuckDB 1.5.6 or newer")
+    return database
 
 
 def validate_motherduck_database_name(database: Optional[str]) -> None:
@@ -547,10 +604,12 @@ def create_motherduck_engine(
     if isinstance(path_params.get("pool"), Pool):
         engine_kwargs["pool"] = path_params.pop("pool")
     url = MotherDuckURL(database=database, query=query, **path_params)
-    # Credentials go to DuckDB config so str(engine.url), logs and
-    # tracebacks do not show them.
-    connect_args = _move_credentials_to_config(url, connect_args)
-    url = url.difference_update_query(MOTHERDUCK_CREDENTIAL_KEYS)
+    # Keep credentials and tenant identifiers out of the engine label.
+    private = _private_query(url)
+    params = _copy_connect_params(connect_args or {})
+    if private:
+        params["config"] = {**params.get("config", {}), **private}
+        url = url.difference_update_query(private)
 
     if poolclass is not None:
         engine_kwargs["poolclass"] = poolclass
@@ -565,22 +624,15 @@ def create_motherduck_engine(
         engine_kwargs.setdefault("pool_recycle", 23 * 3600)
     _default_to_queue_pool(engine_kwargs)
 
-    return create_engine(url, connect_args=connect_args, **engine_kwargs)
+    return create_engine(url, connect_args=params, **engine_kwargs)
 
 
-def _move_credentials_to_config(
-    url: SAURL, connect_args: Optional[Mapping[str, Any]]
-) -> Dict[str, Any]:
-    params = _copy_connect_params(connect_args or {})
-    credentials = {
+def _private_query(url: SAURL) -> Dict[str, Any]:
+    return {
         key: value
         for key, value in url.query.items()
-        if key in MOTHERDUCK_CREDENTIAL_KEYS
+        if key in MOTHERDUCK_CREDENTIAL_KEYS or _is_session_context(key)
     }
-    if credentials:
-        # As with any URL setting, the URL value wins over connect_args.
-        params["config"] = {**params.get("config", {}), **credentials}
-    return params
 
 
 def _normalize_path_item(path: Union[str, SAURL]) -> SAURL:
@@ -653,9 +705,20 @@ def create_engine_from_paths(
     from . import Dialect  # avoid import cycle
 
     connect_params = []
+    contexts = set()
     for url in urls:
         _, params = Dialect().create_connect_args(url)
-        connect_params.append(_merge_connect_args(params, connect_args or {}))
+        merged = _merge_connect_args(params, connect_args or {})
+        connect_params.append(merged)
+        # A pool can hand out any of its connections to the next caller.
+        # Compare the effective context after merging URL and config settings.
+        database = move_path_query_to_database(
+            merged.get("database"), dict(merged.get("config") or {})
+        )
+        pairs = _parse_database_query((database or "").partition("?")[2])
+        contexts.add(tuple((k, v) for k, v in pairs if _is_session_context(k)))
+    if len(contexts) > 1:
+        raise ValueError("Use a separate engine for each MotherDuck session_context")
 
     params_cycle = cycle(connect_params)
 
@@ -668,6 +731,6 @@ def create_engine_from_paths(
     _default_to_queue_pool(engine_kwargs)
     # The creator connects, so the engine URL only labels the engine. Keep
     # credentials out of it.
-    label = urls[0].difference_update_query(MOTHERDUCK_CREDENTIAL_KEYS)
+    label = urls[0].difference_update_query(_private_query(urls[0]))
     engine = create_engine(label, creator=creator, **engine_kwargs)
     return engine

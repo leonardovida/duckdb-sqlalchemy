@@ -144,7 +144,7 @@ from sqlalchemy import select
 from duckdb_sqlalchemy import md_create_guide, md_get_guide, md_list_guides
 
 guides = md_list_guides(topic="revenue", limit=10)
-list_stmt = select(guides.c.id, guides.c.title, guides.c.current_version)
+list_stmt = select(guides.c.id, guides.c.title, guides.c.access, guides.c.current_version)
 
 guide = md_get_guide(id="00000000-0000-0000-0000-000000000000")
 read_stmt = select(guide.c.title, guide.c.content)
@@ -155,6 +155,11 @@ create_stmt = select(created.c.id, created.c.current_version)
 
 The same module exposes `md_update_guide`, `md_update_guide_metadata`,
 `md_set_guide_access`, `md_list_guide_versions`, and `md_delete_guide`.
+For individual user and role permissions, run MotherDuck's
+`GRANT READ ON GUIDE`, `REVOKE READ ON GUIDE` and `SHOW GRANTS ON GUIDE`
+statements with `conn.exec_driver_sql()`. The `access` column gives the
+Guide's access setting.
+
 Guide functions require a MotherDuck client version that exposes them; they are
 available with DuckDB 1.5.5.
 
@@ -293,6 +298,11 @@ columns that the extension for your installed DuckDB version returns:
 | `instance_type` | `md_list_flight_versions`, `md_get_flight_version` | 1.5.6+ |
 | `started_by_id`, `started_by_name` | `md_list_flight_runs`, `md_get_flight_run`, `md_run_flight` | 2.0.1+ |
 | `metadata` | `md_get_flight_version` | 2.0.1+ |
+
+Updated MotherDuck extensions for DuckDB 1.5.6 can also return run authors
+and version metadata. The 1.5.6 defaults stay compatible with earlier builds.
+To request those fields on an updated client, pass the desired names, for
+example `md_list_flight_runs(flight_id=flight_id, columns=["run_id", "started_by_name"])`.
 
 Pass `columns=` to name the columns yourself, for example when you run a newer
 MotherDuck extension than your DuckDB version implies.

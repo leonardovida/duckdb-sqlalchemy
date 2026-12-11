@@ -11,7 +11,11 @@ from duckdb_sqlalchemy import (
     create_engine_from_paths,
     create_motherduck_engine,
 )
-from duckdb_sqlalchemy._statements import _is_idempotent_statement, _top_level_sql_words
+from duckdb_sqlalchemy._statements import (
+    _is_idempotent_statement,
+    _top_level_sql_words,
+    _transaction_end,
+)
 from duckdb_sqlalchemy.config import get_core_config
 
 
@@ -142,3 +146,19 @@ def test_top_level_words_skip_non_ascii_dollar_strings() -> None:
         "from",
         "t",
     ]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "commit; /* trace */ select 1",
+        "rollback to savepoint earlier",
+        "commit /* unclosed",
+        "end; -- comment\n begin",
+        "/* commit */ select 1",
+        "commit; transaction",
+        "abort 'work'",
+    ],
+)
+def test_transaction_parser_never_swallows_other_sql(sql: str) -> None:
+    assert _transaction_end(sql) is None

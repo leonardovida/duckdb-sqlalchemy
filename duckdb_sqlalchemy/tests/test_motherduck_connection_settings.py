@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 from urllib.parse import parse_qs
 
 import pytest
+from packaging.version import Version
 from sqlalchemy.engine import make_url as sa_make_url
 
 import duckdb_sqlalchemy
@@ -259,3 +260,118 @@ def test_create_motherduck_engine_forwards_skip_autocommit_rollback() -> None:
     )
     assert dict(engine.url.query) == {}
     assert engine.dialect.skip_autocommit_rollback is True
+
+
+def test_session_context_mapping_round_trips_as_one_startup_parameter() -> None:
+    context = {"tenant": "a+b = 50%", "region": "eu"}
+    url = MotherDuckURL(database="md:analytics", session_context=context, threads=2)
+    assert sa_make_url(str(url)) == url
+    assert Dialect().create_connect_args(url)[1] == {
+        "database": 'md:analytics?session_context={"region":"eu","tenant":"a+b = 50%"}',
+        "url_config": {"threads": "2"},
+    }
+    assert url == MotherDuckURL(
+        database="md:analytics",
+        threads=2,
+        query={"session_context": dict(reversed(context.items()))},
+    )
+
+
+def test_dotted_context_uses_url_precedence_and_stays_out_of_set(
+    captured_connect: Dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(md, "duckdb_version", Version("1.5.6"))
+    url = sa_make_url("duckdb:///md:analytics?session_context.tenant=a%2Bb")
+    dialect = Dialect()
+    _, params = dialect.create_connect_args(url)
+    dialect.connect(
+        **params,
+        config={"session_context.tenant": "old", "session_context.region": "eu"},
+    )
+    assert captured_connect["database"] == (
+        "md:analytics?session_context.region=eu&session_context.tenant=a+b"
+    )
+    assert not any("session_context" in key for key in captured_connect["config"])
+    assert not any(
+        "session_context" in sql for sql in captured_connect["conn"].statements
+    )
+
+
+def test_context_is_private_but_does_not_replace_credentials(
+    captured_connect: Dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(md, "duckdb_version", Version("2.0.1"))
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "test-token")
+    engine = md.create_motherduck_engine(
+        database="md:analytics", session_context={"tenant": "private"}
+    )
+    try:
+        assert "private" not in str(engine.url)
+        # Open the physical connection without running SQLAlchemy initialization.
+        connection = engine.pool._creator()
+        connection.close()
+        assert (
+            captured_connect["database"]
+            == 'md:analytics?session_context={"tenant":"private"}'
+        )
+        assert captured_connect["config"]["motherduck_token"] == "test-token"
+    finally:
+        engine.dispose()
+    engine = md.create_engine_from_paths(
+        ["md:analytics?session_context.tenant=private"]
+    )
+    try:
+        assert "private" not in str(engine.url)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"session_context": {"tenant": 1}},
+        {"session_context": {"tenant": "a", "Tenant": "b"}},
+        {"session_context": {"tenant": "a&b"}},
+        {"session_context": ["{}", "{}"]},
+        {"session_context.tenant": ("a", "b")},
+        {"session_context.tenant": "a", "session_context.Tenant": "b"},
+        {"session_context": "{}", "session_context.tenant": "a"},
+    ],
+)
+def test_invalid_context_fails_before_connect(query: Dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="session_context"):
+        Dialect().create_connect_args(MotherDuckURL(database="md:db", query=query))
+
+
+def test_context_forms_cannot_mix_across_url_and_connect_args() -> None:
+    with pytest.raises(ValueError, match="session_context"):
+        md.move_path_query_to_database(
+            "md:db?session_context.tenant=a",
+            {"motherduck_session_context": {"tenant": "b"}},
+        )
+
+
+def test_old_clients_cannot_silently_discard_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(md, "duckdb_version", Version("1.5.5"))
+    with pytest.raises(ValueError, match="1.5.6"):
+        md.move_path_query_to_database("md:db?session_context.tenant=a", {})
+
+
+def test_rotating_connections_cannot_mix_contexts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(md, "duckdb_version", Version("2.0.1"))
+    with pytest.raises(ValueError, match="separate engine"):
+        md.create_engine_from_paths(
+            ["md:db?session_context.tenant=a", "md:db"],
+            connect_args={"config": {"session_context.tenant": "b"}},
+        )
+    engine = md.create_engine_from_paths(
+        ["md:db?session_name=one", "md:db?session_name=two"],
+        connect_args={"config": {"session_context": {"tenant": "a"}}},
+    )
+    engine.dispose()

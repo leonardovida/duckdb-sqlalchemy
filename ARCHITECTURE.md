@@ -59,7 +59,9 @@ boundaries:
 - Preserve exact values before selecting a bulk data path; decline lossy inference.
 - Resolve the relations of a reflection call through `_duckdb_relation_rows`,
   which keeps them in the Inspector's `info_cache`. Treat the cached rows as
-  read-only, and never cache a name that did not resolve.
+  read-only, and never cache a name that did not resolve. The same Inspector
+  retains table and column spellings by catalog, schema and lowercased table
+  name so index and foreign-key reflection can reuse the column scan.
 - Validate or quote identifiers before rendering SQL fragments.
 - Preserve compatibility with the supported SQLAlchemy 2.0 and 2.1 lines
   without breaking the DuckDB releases tested in `noxfile.py`.

@@ -42,8 +42,15 @@ pin `duckdb<2` next to the extra.
 
 When you connect to MotherDuck with DuckDB 2.0.1:
 
-- MotherDuck does not support triggers or nested schemas yet. Creating either
-  fails on MotherDuck even though it works on a local DuckDB 2.0 database.
+- With the [December 10 storage upgrade](https://motherduck.com/docs/about-motherduck/release-notes/),
+  MotherDuck supports [triggers](types-and-caveats#triggers), shredded
+  `VARIANT` storage, and data-modifying CTEs and `NEAREST BY` joins in views
+  and macros. Existing data keeps its previous format until rewritten.
+  DuckLake catalogs now use the 1.1 specification. These are service changes
+  and require no new dialect settings.
+- Use a current MotherDuck extension when writing to tables with triggers.
+  Older clients can fail on writes that would fire them. MotherDuck still
+  does not support nested schemas or the Quack protocol.
 - A view that you create or re-create with a DuckDB 2.0.1 client and that
   references objects in its own database keeps working when the database is
   attached under a different name.
@@ -72,6 +79,7 @@ pattern by who reads and who writes:
 | Several processes writing the same database | Read-write | One engine per process, retry the transaction on write conflicts | [`motherduck_concurrent_writers.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_concurrent_writers.py) |
 | Dashboards with many concurrent users | Read scaling | One engine per user with a stable `session_name` | [`motherduck_read_scaling.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_read_scaling.py) |
 | A backend serving anonymous reads | Read scaling | One engine whose pool rotates across session names | [`motherduck_read_scaling.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_read_scaling.py) |
+| Row filtering in a shared secure view | One service account | One engine per context | [Session context](#session-context) |
 | Customer-facing analytics with isolated tenants | One service account per tenant | One cached engine per tenant token | [Tenants](#one-duckling-per-tenant) |
 | Data apps in MotherDuck | Read-write | Deploy Dives with the `md_*_dive` helpers | [`motherduck_dive.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_dive.py) |
 
@@ -132,6 +140,7 @@ Parameters that are treated as part of the database string:
 - `user`
 - `host`, `region_host`, `port`, `tls`, `grpc_local_subchannel_pool`
 - `session_name` (read-scaling affinity)
+- `session_context` or `session_context.<key>` ([secure views](#session-context))
 - `attach_mode` (`workspace` or `single`. `single` attaches only the named
   database and starts faster, but needs a database name: `md:?attach_mode=single`
   fails to connect)
@@ -359,6 +368,41 @@ database, or its own service account and therefore its own Duckling, rather
 than adding more writer processes. The opt-in transient retry below does not
 retry write conflicts, because only the application knows whether the
 transaction can run again.
+
+## Session context
+
+A [secure view](https://motherduck.com/docs/key-tasks/sharing-data/session-context/)
+can filter rows with `WHERE tenant_id = session_context('tenant')`. On a
+trusted backend, derive the tenant from the authenticated user and pass it
+when creating the engine. Use DuckDB 1.5.6 or newer with an up-to-date
+MotherDuck extension.
+
+```python
+from sqlalchemy import text
+from duckdb_sqlalchemy import create_motherduck_engine
+
+engine = create_motherduck_engine(
+    database="md:analytics",
+    session_context={"tenant": "acme", "region": "eu"},
+)
+try:
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT session_context('tenant')")) == "acme"
+finally:
+    engine.dispose()
+```
+
+Use a mapping of strings, a JSON object string, or dotted URL keys such as
+`duckdb:///md:analytics?session_context.tenant=acme`. Use one form at a time.
+Keys are case-insensitive. Connection string values cannot contain `&` or
+`#`. The engine helper omits context from `engine.url`. A URL you construct
+directly still contains its query parameters.
+
+The context belongs to a DuckDB instance and stays fixed when connections
+return to a pool. Keep a separate engine per context. Rotating paths in a
+single pool must have the same context. A token's context overrides matching
+connection keys. If end users connect directly, enforce their tenant on the
+short-lived token because they control their connection parameters.
 
 ## One Duckling per tenant
 
