@@ -219,7 +219,7 @@ def _top_level_sql_words(statement: str) -> list[str]:
             depth -= 1
             index += 1
         elif statement[index] == ";" and depth == 0:
-            if _strip_leading_sql_comments(statement[index + 1 :]).strip("; \t\r\n"):
+            if _skip_sql_space(statement, index, separators=True) != len(statement):
                 return []
             break
         elif statement[index].isalpha() or statement[index] == "_":
@@ -234,3 +234,42 @@ def _top_level_sql_words(statement: str) -> list[str]:
         else:
             index += 1
     return words if depth == 0 else []
+
+
+_DML_ROWCOUNT_PREFIXES = ("insert", "update", "delete", "merge")
+
+
+def _dml_count_operation(statement: str) -> str | None:
+    """Return the DML operation whose result is DuckDB's "Count" row, if any.
+
+    INSERT, UPDATE, DELETE and MERGE without RETURNING, including after a
+    WITH clause, report the affected rows as a single "Count" result.
+    """
+    start = _skip_sql_space(statement, 0, separators=True)
+    if start < 0:
+        return None
+    normalized = statement[start:]
+    # A SELECT can be arbitrarily large. Only DML or a leading CTE can
+    # produce a DML count, even when the query names a column "Count".
+    match = re.match(r"(insert|update|delete|merge|with)\b", normalized, re.IGNORECASE)
+    if match is None:
+        return None
+    # Common generated DML has neither RETURNING nor separators. Avoid
+    # scanning every placeholder in a large multi-values INSERT.
+    if (
+        match.group(1).lower() != "with"
+        and ";" not in normalized
+        and "returning" not in normalized.lower()
+        and statement.count("/*") <= 1
+    ):
+        return match.group(1).lower()
+    words = _top_level_sql_words(normalized)
+    if not words or "returning" in words:
+        return None
+    operation = words[0]
+    if operation == "with":
+        operation = next(
+            (word for word in words[1:] if word in (*_DML_ROWCOUNT_PREFIXES, "select")),
+            "",
+        )
+    return operation if operation in _DML_ROWCOUNT_PREFIXES else None

@@ -17,6 +17,13 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **Generated keys and defaults with Arrow**. Single inserts and updates that use implicit `RETURNING` now populate SQLAlchemy's generated keys and server defaults alongside the Arrow table. A single-object ORM flush previously failed to obtain the generated key. No model changes are needed.
+- **Streaming options with Arrow**. Core SELECTs with `duckdb_arrow=True` no longer prefetch a Python row when `stream_results` or `yield_per` is set. Use `result.batches(size)` to control the Arrow batch size.
+- **Affected row counts**. A single text INSERT, UPDATE, DELETE or MERGE with comments and extra statement separators now reports the affected count where it could report `-1`. The Count row stays available.
+- **Mixed text and binary values**. Automatic bulk inserts now fall back to ordinary inserts when a column or nested field mixes strings with binary values. These batches can take longer. Check existing text for escaped Unicode or backslashes if a previous batch mixed those values.
+- **CSV imports**. `copy_from_rows()` interprets false header strings consistently with DuckDB, preserves `None` with custom quoting, and keeps embedded line breaks on Python 3.10. Review previously imported rows for extra headers or literal null markers. During a repeated hour, `TIMESTAMPTZ_NS` and Arrow-enabled `TIMESTAMPTZ` imports now retain both instants.
+- **Row input errors**. `copy_from_rows()` raises `TypeError` for mixed mapping and positional rows, a bare string or binary row, a `None` row, or non-string inferred column names. Previously these could discard data or write characters or keys. Use consistent row shapes and wrap single values in one-element tuples.
+
 ## [2.0.1.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1) (2026-12-11)
 
 - **MotherDuck session context**. The dialect passes `session_context`, `motherduck_session_context` and `session_context.<key>` at startup. Use an updated extension on DuckDB 1.5.6 or newer and one engine per context. Earlier clients, conflicting parameter forms and rotating paths with different contexts raise `ValueError`. Engine helpers omit context from their URL labels. See [session context](motherduck#session-context). [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)

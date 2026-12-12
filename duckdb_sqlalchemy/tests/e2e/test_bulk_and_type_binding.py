@@ -210,8 +210,9 @@ def test_map_with_list_keys_round_trips_its_fetched_shape(
     assert stored == [fetched, fetched]
 
 
+@pytest.mark.parametrize("arrow", [False, True])
 def test_copy_from_rows_stores_ambiguous_wall_times_like_insert(
-    db_path: Path, make_engine: EngineFactory
+    db_path: Path, make_engine: EngineFactory, arrow: bool
 ) -> None:
     # 2024-11-03 01:30 happens twice in New York. Both instants must keep
     # the wall time in TIMESTAMP and the instant in TIMESTAMPTZ.
@@ -220,7 +221,7 @@ def test_copy_from_rows_stores_ambiguous_wall_times_like_insert(
         datetime.datetime(2024, 11, 3, 5, 30, tzinfo=utc),
         datetime.datetime(2024, 11, 3, 6, 30, tzinfo=utc),
     ]
-    engine = make_engine(db_path)
+    engine = make_engine(db_path, execution_options={"duckdb_arrow": arrow})
     with engine.begin() as conn:
         conn.exec_driver_sql("SET TimeZone = 'America/New_York'")
         conn.exec_driver_sql("CREATE TABLE t (id INTEGER, a TIMESTAMP, b TIMESTAMPTZ)")
@@ -233,9 +234,120 @@ def test_copy_from_rows_stores_ambiguous_wall_times_like_insert(
             columns=["id", "a", "b"],
         )
         conn.exec_driver_sql("SET TimeZone = 'UTC'")
-        rows = conn.exec_driver_sql("SELECT a, b FROM t ORDER BY id").all()
+        rows = list(conn.exec_driver_sql("SELECT a, b FROM t ORDER BY id"))
 
     inserted, copied = rows[:2], rows[2:]
     assert copied == inserted
     assert [a for a, _ in inserted] == [datetime.datetime(2024, 11, 3, 1, 30)] * 2
     assert [b for _, b in copied] == values
+
+
+def test_copy_from_rows_keeps_both_instants_in_timestamptz_ns(
+    db_path: Path, make_engine: EngineFactory
+) -> None:
+    from duckdb_sqlalchemy._supports import duckdb_version
+
+    if duckdb_version.major < 2:
+        pytest.skip("TIMESTAMPTZ_NS needs DuckDB 2.0")
+    values = [
+        datetime.datetime(2024, 11, 3, hour, 30, tzinfo=datetime.timezone.utc)
+        for hour in (5, 6)
+    ]
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("SET TimeZone = 'America/New_York'")
+        conn.exec_driver_sql("CREATE TABLE t (instant TIMESTAMPTZ_NS, id INTEGER)")
+        copy_from_rows(conn, "t", list(enumerate(values)), columns=["id", "instant"])
+        stored = (
+            conn.exec_driver_sql("SELECT epoch(instant) FROM t ORDER BY id")
+            .scalars()
+            .all()
+        )
+        assert stored == [v.timestamp() for v in values]
+
+
+@pytest.mark.parametrize("header", ["false", "0", "no", "true"])
+def test_copy_from_rows_agrees_with_duckdb_on_header_strings(
+    db_path: Path, make_engine: EngineFactory, header: str
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (label VARCHAR)")
+        copy_from_rows(
+            conn,
+            "t",
+            [{"label": "first"}, {"label": "second"}],
+            chunk_size=1,
+            header=header,
+        )
+        assert conn.exec_driver_sql("SELECT * FROM t ORDER BY label").all() == [
+            ("first",),
+            ("second",),
+        ]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r", "\r\n"])
+def test_copy_from_rows_preserves_embedded_line_breaks_and_nulls(
+    db_path: Path, make_engine: EngineFactory, newline: str
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (id INT, label VARCHAR)")
+        rows = list(enumerate(["\r", "x\ry", "x\ny", "a\r\nb", None, ""]))
+        copy_from_rows(conn, "t", rows, new_line=newline)
+        assert conn.exec_driver_sql("SELECT * FROM t ORDER BY id").all() == rows
+
+
+def test_copy_from_rows_custom_escape_does_not_store_the_null_marker(
+    db_path: Path, make_engine: EngineFactory
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (id INT, label VARCHAR)")
+        rows = [(0, None), (1, ""), (2, "path\\file")]
+        copy_from_rows(conn, "t", rows, escape="\\", allow_quoted_nulls=False)
+        assert conn.exec_driver_sql("SELECT * FROM t ORDER BY id").all() == rows
+
+
+def test_copy_from_rows_dialect_characters_stay_out_of_generated_null_marker(
+    db_path: Path, make_engine: EngineFactory
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (id INT, label VARCHAR)")
+        rows = [(0, None), (1, "a_b"), (2, "duckdb")]
+        copy_from_rows(conn, "t", rows, delim="_", quote="d", escape="b")
+        assert conn.exec_driver_sql("SELECT * FROM t ORDER BY id").all() == rows
+
+
+def test_copy_from_rows_unquoted_null_marker_keeps_empty_text(
+    db_path: Path, make_engine: EngineFactory
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (label VARCHAR)")
+        copy_from_rows(
+            conn,
+            "t",
+            [("",), (None,), ("NA",)],
+            nullstr=["", "NA"],
+            allow_quoted_nulls=False,
+        )
+        assert conn.exec_driver_sql(
+            "SELECT * FROM t ORDER BY label NULLS LAST"
+        ).all() == [("",), (None,), (None,)]
+
+
+@pytest.mark.parametrize(
+    ("bad_rows", "index"),
+    [
+        ([None, ("a", "b")], 0),
+        (["xy"], 0),
+        ([b"xy"], 0),
+        ([("a", "b"), {"x": "1", "y": "2"}], 1),
+        ([{"x": "a", "y": "b"}, ("c", "d")], 1),
+        ([{1: "a", 2: "b"}], 0),
+    ],
+)
+def test_copy_from_rows_rejects_malformed_rows_instead_of_writing_keys(
+    db_path: Path, make_engine: EngineFactory, bad_rows: list, index: int
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (x VARCHAR, y VARCHAR)")
+        with pytest.raises(TypeError, match=f"row {index}"):
+            copy_from_rows(conn, "t", iter(bad_rows))
+        assert conn.exec_driver_sql("SELECT count(*) FROM t").scalar_one() == 0
