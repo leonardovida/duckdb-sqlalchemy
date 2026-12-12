@@ -8,6 +8,13 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Keep generated primary keys and server defaults available to SQLAlchemy when `duckdb_arrow=True`. A single-object ORM flush now works with Arrow enabled on the engine.
+- Read a Core SELECT as Arrow with `stream_results` or `yield_per` enabled. SQLAlchemy no longer consumes the first row before the Arrow read.
+- Report affected row counts for text DML surrounded by comments and empty statements, including writes that start with a CTE.
+- Keep Unicode and backslashes intact when a bulk insert mixes text with binary values, including inside LIST and STRUCT fields.
+- Fix `copy_from_rows()` handling of false header strings, custom CSV characters, quoted nulls, embedded line breaks and ambiguous daylight-saving times. Malformed input rows now raise a `TypeError` with the row number.
+- Reduce startup work, reuse result metadata and skip redundant SQL parsing and row reordering for Arrow inserts. Add `copy_rows` and `arrow_returning` benchmarks and a `--no-tracemalloc` timing option.
+
 ## [2.0.1.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1) (2026-12-11)
 
 ### Highlights

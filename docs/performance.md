@@ -41,6 +41,8 @@ the ordinary path when:
   holds `Decimal` values
 - a column, LIST item or STRUCT field mixes `date` with `datetime` values, or
   naive with time-zone-aware datetimes
+- a column, LIST item or STRUCT field mixes binary values with strings,
+  because the registered Arrow value can change UTF-8 text or backslashes
 - a value is a `timedelta`, a `time` with a time zone, a non-finite `Decimal`,
   or a `Decimal` that needs more than 38 digits
 - STRUCT keys in one column differ only in case
@@ -148,8 +150,11 @@ Ordinary tuple results are buffered when another statement runs before they
 are exhausted. That preserves their rows but can use substantial memory.
 Fetch failures propagate instead of turning into empty successful results.
 
-Arrow RETURNING uses the Arrow table's row count without constructing a
-Python tuple copy. Automatic Python-row inserts retain ordinary execution for
+A single explicit Arrow `RETURNING` uses the Arrow table's row count directly.
+When SQLAlchemy needs rows for generated primary keys or `return_defaults()`,
+the dialect reads both rows and typed Arrow from the same write result.
+Multi-row inserts skip the row position lookup unless SQLAlchemy adds sentinel
+columns for ordering. Automatic Python-row inserts retain ordinary execution for
 SQL-side bind expressions and MAP columns (including lists of MAP), because
 replacing their compiled SQL with inferred Arrow can change values or fail
 casts. These batches favor correctness over the register optimization. Direct
@@ -190,8 +195,20 @@ python benchmarks/run.py --rows 100000 --repeats 3 --output benchmark.json
 
 The benchmark records startup, native and SQLAlchemy insert paths, bulk
 registration, direct Arrow and pandas ingestion, tuple/Arrow/batch reads and
-reflection. Each sample runs in a fresh process and checks exact stored values
-above 2**53, row counts and aggregate checksums.
+reflection. The `copy_rows` case includes temporary CSV serialization and
+loading. The `arrow_returning` case includes preparing parameter dictionaries,
+executing a paged INSERT and checking the returned Arrow table. Each sample
+runs in a fresh process. Write cases check stored values above 2**53, row
+counts and aggregate checksums.
+
+For timing comparisons, use the same interpreter, dependency versions and
+benchmark script for both revisions. Disable allocation tracing on both runs
+to avoid timing the cost of tracking Python objects.
+
+```sh
+python benchmarks/run.py --cases startup copy_rows --rows 100000 --repeats 9 --no-tracemalloc
+python benchmarks/run.py --cases arrow_returning --rows 10000 --repeats 9 --no-tracemalloc
+```
 
 JSON contains dependency/platform versions, median and per-sample elapsed
 times, Python allocations measured with tracemalloc, process peak RSS where

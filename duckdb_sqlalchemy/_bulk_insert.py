@@ -109,6 +109,9 @@ def _column_changes_values_on_register(
     # infers a field with both as date32 and drops the time of day.
     has_time: dict[tuple[Any, ...], bool] = {}
     struct_keys: dict[tuple[Any, ...], dict[str, str]] = {}
+    # Arrow infers a binary field when str and bytes share a column.
+    # Casting it back to VARCHAR escapes non-ASCII bytes and backslashes.
+    binary: dict[tuple[Any, ...], bool] = {}
     # One inferred DECIMAL type holds the widest integer part and scale.
     decimals: dict[tuple[Any, ...], tuple[int, int]] = {}
     # Number kinds per nested field of a non-numeric column. Arrow infers one
@@ -122,8 +125,11 @@ def _column_changes_values_on_register(
         return len(kinds) > 1
 
     def visit(value: Any, path: tuple[Any, ...], preserve_decimal_text: bool) -> bool:
-        if value is None or isinstance(value, (str, bytes)):
+        if value is None:
             return False
+        if isinstance(value, (str, bytes, bytearray, memoryview)):
+            is_binary = not isinstance(value, str)
+            return binary.setdefault(path, is_binary) != is_binary
         nested_text = check_nested_numbers and len(path) > 1
         if isinstance(value, bool) or _is_integer(value):
             return nested_text and mixes_numbers(path, "int")
@@ -195,7 +201,7 @@ def _column_changes_values_on_register(
     if kinds <= _PLAIN_KINDS:
         # Arrow rejects integers beyond int64, and the DataFrame builder
         # checks the HUGEINT range itself.
-        return False
+        return str in kinds and bytes in kinds
     if kinds <= _NAIVE_OR_AWARE_KINDS:
         zones = {value.tzinfo is None for value in values if value is not None}
         return len(zones) > 1

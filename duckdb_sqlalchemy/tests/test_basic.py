@@ -36,7 +36,6 @@ from sqlalchemy.pool import QueuePool, SingletonThreadPool
 from sqlalchemy.schema import CreateTable
 
 from .. import Dialect, checkpoint, insert, supports_attach, supports_user_agent
-from .._supports import has_comment_support
 
 
 @fixture
@@ -336,12 +335,7 @@ def test_commit(session: Session, engine: Engine) -> None:
     assert shell.run_line_magic("sql", "select 42;") == [(42,)]
 
 
-@mark.skipif(
-    not has_comment_support(), reason="comments not supported by duckdb version"
-)
 def test_comment_support(engine: Engine) -> None:
-    "comments not yet supported by duckdb"
-
     class Notice(Base):
         __tablename__ = "tb_notice"
         __table_args__ = {"comment": "Notice table"}

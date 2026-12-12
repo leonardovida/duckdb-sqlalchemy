@@ -350,7 +350,9 @@ with engine.connect().execution_options(duckdb_arrow=True) as conn:
 
 Notes:
 
-- Arrow results consume the cursor; fetch rows or Arrow, not both.
+- Choose row fetches or Arrow before consuming the cursor. Arrow reads also
+  work with `stream_results` or `yield_per` set on the engine. Pass the size
+  to `result.batches()` to control Arrow batch size.
 - Requires `pyarrow` in your environment.
 - See [Bounded Arrow reads](performance#bounded-arrow-reads) and
   [Arrow results on DuckDB 2.0](performance#arrow-results-on-duckdb-20) for
@@ -431,6 +433,16 @@ with engine.begin() as conn:
 bytes, lists, tuples, dicts and `timedelta` values, because CSV cannot
 represent them faithfully. Use `insert_from_arrow`, `copy_from_parquet` or a
 regular INSERT for BLOB, LIST, STRUCT, MAP and INTERVAL columns.
+
+Keep the same row format throughout the iterable. Use mappings with string
+column names or positional rows such as `[(1,), (2,)]`. A bare string, bytes
+object or `None` is invalid as a row. A `TypeError` identifies the zero-based
+row index when a row has the wrong format.
+
+`header="false"` and `header=False` both omit the header. With a custom
+escape character the writer quotes every field. If `allow_quoted_nulls=False`,
+quoted text matching `nullstr` stays text and Python `None` still loads as SQL
+NULL.
 
 Missing mapping keys become NULL by default, preserving sparse-row behavior.
 Use `strict=True` to require every selected key in every mapping row. A missing

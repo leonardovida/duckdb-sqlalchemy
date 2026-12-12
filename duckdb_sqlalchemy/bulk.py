@@ -18,7 +18,7 @@ from typing import (
     cast,
 )
 
-from sqlalchemy import literal_column, select, text
+from sqlalchemy import literal_column, select, text, util
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.elements import ClauseElement
 from sqlalchemy.sql.expression import Executable
@@ -245,40 +245,46 @@ _NON_CSV_TYPES = (list, tuple, set, frozenset, Mapping, datetime.timedelta)
 _NULL_STRING_OPTIONS = ("nullstr", "null")
 
 
-def _resolve_null_marker(
-    copy_options: Mapping[str, Any],
-) -> Tuple[str, Dict[str, Any]]:
-    """Pick the CSV marker written for ``None`` and the matching NULLSTR option.
-
-    Without a user ``nullstr``/``null`` option, a unique marker keeps empty
-    strings distinct from NULL. A user-supplied value is honored as given and
-    its (first) string is used to write ``None``.
-    """
-
-    options = dict(copy_options)
-    user_value = None
-    for key in [k for k in options if str(k).lower() in _NULL_STRING_OPTIONS]:
+def _resolve_null_marker(options: Dict[str, Any], *, quote_all: bool) -> str:
+    """Choose how to write None and set DuckDB's matching NULLSTR option."""
+    supplied = None
+    for key in [key for key in options if key in _NULL_STRING_OPTIONS]:
         value = options.pop(key)
         if value is not None:
-            user_value = value
-    if user_value is None:
-        marker = f"__duckdb_sqlalchemy_null_{uuid.uuid4().hex}__"
-        options["nullstr"] = marker
-        return marker, options
-    if isinstance(user_value, str):
-        marker = user_value
+            supplied = value
+    if isinstance(supplied, str):
+        markers = [supplied]
+    elif supplied is None:
+        markers = []
     elif (
-        isinstance(user_value, (list, tuple))
-        and user_value
-        and all(isinstance(item, str) for item in user_value)
+        isinstance(supplied, (list, tuple))
+        and supplied
+        and all(isinstance(item, str) for item in supplied)
     ):
-        marker = user_value[0]
+        markers = list(supplied)
     else:
         raise ValueError(
             "copy_from_rows nullstr must be a string or a non-empty list of strings"
         )
-    options["nullstr"] = user_value
-    return marker, options
+
+    if markers and util.asbool(options.get("allow_quoted_nulls", True)):
+        options["nullstr"] = supplied
+        return markers[0]
+
+    # DuckDB rejects a NULLSTR containing the delimiter, quote or escape.
+    # A private marker also keeps None distinct from a quoted literal that
+    # matches a user marker when allow_quoted_nulls is false.
+    marker = f"__duckdb_sqlalchemy_null_{uuid.uuid4().hex}__"
+    for key in ("delim", "quote", "escape"):
+        marker = marker.replace(options[key], "")
+    if quote_all:
+        # Every literal is quoted and must stay literal. Only the marker
+        # generated for None should be recognized inside quotes.
+        options["allow_quoted_nulls"] = True
+        options["nullstr"] = marker
+    else:
+        options["nullstr"] = [marker, *markers] if markers else marker
+    return marker
 
 
 def _is_pandas_missing(value: Any) -> bool:
@@ -311,7 +317,13 @@ def _csv_value(
     aware_datetime: Optional[Callable[[datetime.datetime, int], str]] = None,
     index: int = 0,
 ) -> Any:
-    if value is None or _is_pandas_missing(value):
+    if value is None:
+        return null_marker
+    # The common scalar types need no conversion. In particular, avoid
+    # looking up pandas and testing Mapping membership for every cell.
+    if type(value) in (str, int, float, bool):
+        return value
+    if _is_pandas_missing(value):
         return null_marker
     if (
         aware_datetime is not None
@@ -336,7 +348,6 @@ def _csv_value(
 
 
 def _csv_writer_options(options: Mapping[str, Any]) -> Dict[str, Any]:
-    normalized = {str(key).lower(): value for key, value in options.items()}
     aliases = {
         "delimiter": ("delim", "delimiter", "sep"),
         "quotechar": ("quote",),
@@ -344,7 +355,7 @@ def _csv_writer_options(options: Mapping[str, Any]) -> Dict[str, Any]:
     }
     writer_options: Dict[str, Any] = {}
     for target, names in aliases.items():
-        supplied = [normalized[name] for name in names if name in normalized]
+        supplied = [options[name] for name in names if name in options]
         if len(supplied) > 1:
             raise ValueError(f"Conflicting CSV options for {target}")
         if supplied:
@@ -371,11 +382,19 @@ def _timestamptz_columns(
     selected = _format_columns(connection, columns).strip()[1:-1] or "*"
     # DESCRIBE reports declared types. A result description does not tell
     # TIMESTAMP from TIMESTAMPTZ on DuckDB before 1.4.
-    rows = _execute_sql(
-        connection,
-        f"DESCRIBE SELECT {selected} FROM {_format_table(connection, table)}",
-    ).fetchall()
-    return [str(row[1]).upper() == "TIMESTAMP WITH TIME ZONE" for row in rows]
+    sql = f"DESCRIBE SELECT {selected} FROM {_format_table(connection, table)}"
+    # An engine-wide Arrow option makes fetchall() return an Arrow table,
+    # whose iteration yields columns instead of DESCRIBE rows.
+    if hasattr(connection, "exec_driver_sql"):
+        result = connection.exec_driver_sql(
+            sql, execution_options={"duckdb_arrow": False}
+        )
+    else:
+        result = connection.execute(sql)
+    return [
+        str(row[1]).upper() in {"TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ_NS"}
+        for row in result.fetchall()
+    ]
 
 
 def _copy_rows_as_csv_chunks(
@@ -386,6 +405,7 @@ def _copy_rows_as_csv_chunks(
     columns: Optional[Sequence[str]],
     chunk_size: int,
     include_header: bool,
+    writer_options: Mapping[str, Any],
     copy_options: Mapping[str, Any],
     null_marker: str,
 ) -> None:
@@ -394,13 +414,7 @@ def _copy_rows_as_csv_chunks(
             "w", newline="", suffix=".csv", delete=False, encoding="utf-8"
         )
         try:
-            writer = csv.writer(
-                tmp,
-                lineterminator={"\\n": "\n", "\\r\\n": "\r\n", "\\r": "\r"}[
-                    copy_options.get("new_line", "\\n")
-                ],
-                **_csv_writer_options(copy_options),
-            )
+            writer = csv.writer(tmp, **writer_options)
             if include_header and columns:
                 writer.writerow(columns)
         except BaseException as error:
@@ -504,16 +518,6 @@ def _copy_rows_as_csv_chunks(
                     add_note(f"Temporary-file cleanup failed: {cleanup_error!r}")
 
 
-def _copy_rows_as_sequences(
-    first: Union[Mapping[str, Any], Sequence[Any]],
-    rows: Iterable[Union[Mapping[str, Any], Sequence[Any]]],
-    columns: Optional[Sequence[str]],
-    *,
-    strict: bool = False,
-) -> Tuple[Iterable[Sequence[Any]], Optional[Sequence[str]]]:
-    return rows_as_sequences(first, rows, columns, strict=strict)
-
-
 def copy_from_parquet(
     connection: Any,
     table: TableLike,
@@ -600,7 +604,9 @@ def copy_from_rows(
     # The serializer knows the dialect; sniffing a tiny chunk can choose
     # incompatible quotes, newlines or a column count.
     copy_options.setdefault("auto_detect", False)
-    newline = copy_options.setdefault("new_line", "\\n")
+    newline = copy_options.setdefault(
+        "new_line", "\\r\\n" if sys.version_info < (3, 11) else "\\n"
+    )
     if newline in ("\n", "\r\n", "\r"):
         copy_options["new_line"] = newline.encode("unicode_escape").decode("ascii")
     elif newline not in ("\\n", "\\r\\n", "\\r"):
@@ -614,17 +620,26 @@ def copy_from_rows(
     ):
         raise ValueError("chunk_size must be a non-negative integer")
     iterator = iter(rows)
-    first = next(iterator, None)
-    if first is None:
+    try:
+        first = next(iterator)
+    except StopIteration:
         return None
 
-    header = copy_options.pop("header", include_header)
-    null_marker, copy_options = _resolve_null_marker(copy_options)
+    header = util.asbool(copy_options.pop("header", include_header))
+    writer_options["lineterminator"] = {"\\n": "\n", "\\r\\n": "\r\n", "\\r": "\r"}[
+        copy_options["new_line"]
+    ]
+    # Python 3.10's csv.writer only quotes the characters present in
+    # lineterminator. DuckDB also treats the other newline as a row break.
+    if sys.version_info < (3, 11) and copy_options["new_line"] != "\\r\\n":
+        writer_options["quoting"] = csv.QUOTE_ALL
+
+    null_marker = _resolve_null_marker(
+        copy_options, quote_all=writer_options.get("quoting") == csv.QUOTE_ALL
+    )
     copy_options = {"header": header, **copy_options}
 
-    chunked_rows, columns = _copy_rows_as_sequences(
-        first, iterator, columns, strict=strict
-    )
+    chunked_rows, columns = rows_as_sequences(first, iterator, columns, strict=strict)
     if header and columns is None:
         raise ValueError(
             "copy_from_rows header mode requires columns for sequence rows"
@@ -636,6 +651,7 @@ def copy_from_rows(
         columns=columns,
         chunk_size=chunk_size,
         include_header=header,
+        writer_options=writer_options,
         copy_options=copy_options,
         null_marker=null_marker,
     )

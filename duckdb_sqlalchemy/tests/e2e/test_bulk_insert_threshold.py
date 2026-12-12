@@ -267,6 +267,38 @@ def test_ints_and_floats_in_nested_text_fields_store_like_ordinary_inserts(
     assert bulk[1] == (1, ["1.5"], {"a": "true"})
 
 
+@pytest.mark.parametrize(
+    "shape", ["scalar", "list", "struct", "bytearray", "memoryview"]
+)
+def test_bytes_and_strings_in_text_fields_store_like_ordinary_inserts(
+    make_engine: EngineFactory, db_path: Path, shape: str
+) -> None:
+    from ...datatypes import Struct
+
+    column_type: Any = String
+    source = "café\\path"
+    value: Any = source.encode()
+    if shape == "list":
+        column_type = sqlalchemy.ARRAY(String)
+        values = [[source], [value]]
+    elif shape == "struct":
+        column_type = Struct({"field": String})
+        values = [{"field": source}, {"field": value}]
+    else:
+        binary = {"scalar": bytes, "bytearray": bytearray, "memoryview": memoryview}[
+            shape
+        ]
+        values = [source, binary(value)]
+
+    engine = make_engine(db_path)
+    rows = [{"id": i, "label": item} for i, item in enumerate(values)]
+    bulk, plain = _store_bulk_and_ordinary(
+        engine.execution_options(duckdb_copy_threshold=2), {"label": column_type}, rows
+    )
+    assert bulk == plain
+    assert bulk[0][1] == values[0]
+
+
 def test_small_pandas_batch_loads_through_the_fast_path(
     make_engine: EngineFactory, db_path: Path, register_calls: List[bool]
 ) -> None:

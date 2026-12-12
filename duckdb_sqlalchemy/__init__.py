@@ -84,11 +84,10 @@ from ._pool import (
 )
 from ._statements import (
     DISCONNECT_ERROR_PATTERNS,
+    _dml_count_operation,
     _is_aborted_transaction_error,
     _is_idempotent_statement,
     _is_transient_error,
-    _strip_leading_sql_comments,
-    _top_level_sql_words,
     _transaction_end,
 )
 from ._supports import has_comment_support
@@ -714,9 +713,6 @@ def _is_no_active_transaction_rollback(exc: BaseException) -> bool:
     return bool(exc.args) and exc.args[0] == _NO_ACTIVE_TRANSACTION_ROLLBACK
 
 
-_DML_ROWCOUNT_PREFIXES = ("insert", "update", "delete", "merge")
-
-
 def _first_present_register_value(
     parameters: Mapping[str, Any], keys: Sequence[str]
 ) -> Optional[Any]:
@@ -781,10 +777,8 @@ class CursorWrapper:
         # True once this cursor's result was read from a relation. Errors a
         # DB-API execute() would have raised then surface on that read.
         self._relation_read = False
-        # Set by the execution context for a multi-row INSERT ... RETURNING
-        # executed with duckdb_arrow=True. Each batch runs as a relation, and
-        # its rows and its Arrow table are both read from that relation and
-        # collected here as (rows, table) pairs.
+        # SQLAlchemy needs rows for implicit defaults and insertmanyvalues.
+        # Keep DuckDB's Arrow export alongside those rows for the caller.
         self._returning_arrow_batches: Optional[List[Tuple[List[Any], Any]]] = None
 
     def _clear_result(self) -> None:
@@ -864,10 +858,7 @@ class CursorWrapper:
         self._result_consumed()
 
     def _after_execute(self) -> None:
-        if (
-            self._relation is not None
-            or getattr(self.__c, "description", None) is not None
-        ):
+        if self._relation is not None or getattr(self, "description", None) is not None:
             self.__connection_wrapper._set_pending_cursor(self)
 
     def _buffer_result(self) -> None:
@@ -973,7 +964,10 @@ class CursorWrapper:
             elif norm == "show standard_conforming_strings":
                 statement = "select 'on' as standard_conforming_strings"
                 parameters = None
-            if self._relation_requested and _dml_count_operation(norm) is None:
+            if self._relation_requested and (
+                self._returning_arrow_batches is not None
+                or _dml_count_operation(norm) is None
+            ):
                 self._execute_relation(statement, parameters)
             elif parameters is None:
                 self.__c.execute(statement)
@@ -999,7 +993,9 @@ class CursorWrapper:
 
     @property
     def description(self) -> Any:
-        if self._buffered_rows is not None:
+        # DuckDB reconstructs the descriptor tuples on every access. Reuse
+        # them through result setup, buffering and close for this execution.
+        if self._buffered_rows is not None or self._buffered_description is not None:
             return self._buffered_description
         source = self._relation if self._relation is not None else self.__c
         desc = source.description
@@ -1014,6 +1010,7 @@ class CursorWrapper:
                 except TypeError:
                     col = (col[0], str(type_code), *col[2:])
             fixed.append(col)
+        self._buffered_description = fixed
         return fixed
 
     @property
@@ -1184,35 +1181,6 @@ class CursorWrapper:
         return rows
 
 
-def _dml_count_operation(statement: str) -> Optional[str]:
-    """Return the DML operation whose result is DuckDB's "Count" row, if any.
-
-    INSERT, UPDATE, DELETE and MERGE without RETURNING, including after a
-    WITH clause, report the affected rows as a single "Count" result.
-    """
-    normalized = _strip_leading_sql_comments(statement)
-    match = re.match(r"\s*(insert|update|delete|merge)\b", normalized, re.IGNORECASE)
-    # Common generated DML has neither RETURNING nor separators. Avoid
-    # scanning every placeholder in a large multi-values INSERT.
-    if (
-        match is not None
-        and ";" not in normalized
-        and "returning" not in normalized.lower()
-        and statement.count("/*") <= 1
-    ):
-        return match.group(1).lower()
-    words = _top_level_sql_words(statement)
-    if not words or "returning" in words:
-        return None
-    operation = words[0]
-    if operation == "with":
-        operation = next(
-            (word for word in words[1:] if word in (*_DML_ROWCOUNT_PREFIXES, "select")),
-            "",
-        )
-    return operation if operation in _DML_ROWCOUNT_PREFIXES else None
-
-
 def _is_ignored_postgres_config_set(statement: str) -> bool:
     match = _SET_POSTGRES_CONFIG_RE.match(statement)
     if match is None:
@@ -1248,6 +1216,12 @@ def _get_reserved_words() -> frozenset[str]:
 
 
 def _normalize_execution_options(execution_options: Dict[str, Any]) -> Dict[str, Any]:
+    if execution_options.get("duckdb_arrow") and execution_options.get(
+        "stream_results"
+    ):
+        # SQLAlchemy's row streaming strategy fetches a tuple during setup.
+        # Leave the cursor untouched for Arrow and let batches() size reads.
+        execution_options = {**execution_options, "stream_results": False}
     if (
         "duckdb_insertmanyvalues_page_size" in execution_options
         and "insertmanyvalues_page_size" not in execution_options
@@ -1271,19 +1245,19 @@ class DuckDBExecutionContext(_PGExecutionContext):
         cursor = getattr(self, "cursor", None)
         if isinstance(cursor, CursorWrapper):
             arrow = bool(self.execution_options.get("duckdb_arrow"))
-            # SQLAlchemy reads each batch of a multi-row INSERT ... RETURNING
-            # as Python rows. Running the batches as relations lets the Arrow
-            # result come from DuckDB too, with its column types, on every
-            # DuckDB version.
-            returning_batches = (
-                arrow
-                and self.execute_style is ExecuteStyle.INSERTMANYVALUES
-                and bool(getattr(self.compiled, "effective_returning", None))
+            # SQLAlchemy consumes implicit RETURNING rows for generated
+            # primary keys and return_defaults(), including single writes.
+            # A write relation provides both those rows and typed Arrow
+            # without executing the statement twice, even on DuckDB 1.x.
+            needs_rows = arrow and (
+                self._is_implicit_returning
+                or (
+                    self.execute_style is ExecuteStyle.INSERTMANYVALUES
+                    and bool(getattr(self.compiled, "effective_returning", None))
+                )
             )
-            cursor._relation_requested = (
-                _ARROW_NEEDS_RELATION and arrow
-            ) or returning_batches
-            cursor._returning_arrow_batches = [] if returning_batches else None
+            cursor._relation_requested = (_ARROW_NEEDS_RELATION and arrow) or needs_rows
+            cursor._returning_arrow_batches = [] if needs_rows else None
 
     @classmethod
     def _init_compiled(
@@ -1394,22 +1368,25 @@ class DuckDBExecutionContext(_PGExecutionContext):
                     self._duckdb_returning_arrow = _rows_to_arrow(
                         returning_rows, cursor.description
                     )
+            elif (
+                self.execution_options.get("duckdb_arrow")
+                and not self._is_implicit_returning
+            ):
+                fetch_arrow = getattr(cursor, "to_arrow_table", None)
+                if fetch_arrow is None:
+                    fetch_arrow = cursor.fetch_arrow_table
+                arrow_table = fetch_arrow()
+                self._duckdb_returning_arrow = arrow_table
+                cursor._store_buffered_result(
+                    (), cursor.description, arrow_table.num_rows
+                )
+                self._rowcount = arrow_table.num_rows
             else:
+                cursor._buffer_result()
+                self._rowcount = len(cursor._buffered_rows)
                 if self.execution_options.get("duckdb_arrow"):
-                    fetch_arrow = getattr(cursor, "to_arrow_table", None)
-                    if fetch_arrow is None:
-                        fetch_arrow = cursor.fetch_arrow_table
-                    arrow_table = fetch_arrow()
-                    self._duckdb_returning_arrow = arrow_table
-                    cursor._store_buffered_result(
-                        (),
-                        cursor.description,
-                        arrow_table.num_rows,
-                    )
-                    self._rowcount = arrow_table.num_rows
-                else:
-                    cursor._buffer_result()
-                    self._rowcount = len(cursor._buffered_rows)
+                    # Leave the Python rows for SQLAlchemy's default handling.
+                    self._duckdb_returning_arrow = cursor._returning_arrow_batches[0][1]
             cursor._dml_rowcount = self._rowcount
             cursor._result_consumed()
         result = super()._setup_result_proxy()
@@ -1462,6 +1439,9 @@ def _returning_arrow_table(
     import pyarrow as pa
 
     table = pa.concat_tables([batch_table for _, batch_table in batches])
+    # SQLAlchemy only reorders rows when it added sentinel columns.
+    if not num_sentinel_cols:
+        return table
     position = {
         id(row): index
         for index, row in enumerate(
@@ -1475,9 +1455,7 @@ def _returning_arrow_table(
         and order != list(range(len(order)))
     ):
         table = table.take(order)
-    if num_sentinel_cols:
-        table = table.select(list(range(table.num_columns - num_sentinel_cols)))
-    return table
+    return table.select(list(range(table.num_columns - num_sentinel_cols)))
 
 
 def _apply_motherduck_defaults(config: Dict[str, Any], database: Optional[str]) -> None:
@@ -1504,7 +1482,7 @@ def _pop_application_name(config: Dict[str, Any]) -> Optional[str]:
 
 
 def _prepare_connection_params(
-    cparams: Dict[str, Any], core_keys: Collection[str]
+    cparams: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Optional[str]]:
     config = dict(cparams.get("config", {}))
     cparams["config"] = config
@@ -1521,7 +1499,13 @@ def _prepare_connection_params(
     cparams["database"] = move_path_query_to_database(cparams.get("database"), config)
     _normalize_motherduck_config(config)
     application_name = _pop_application_name(config)
-    if not _looks_like_motherduck(cparams["database"]):
+    # With no settings to partition, avoid opening a throwaway database to
+    # enumerate duckdb_settings() on the first connection.
+    if not config:
+        return {}, application_name
+    if _looks_like_motherduck(cparams["database"]):
+        core_keys = get_core_config()
+    else:
         # Without the motherduck extension loaded, connect() rejects its
         # settings. SET them after preload_extensions instead, under the
         # setting names the extension registers.
@@ -2134,9 +2118,7 @@ class Dialect(PGDialect_psycopg2):
     ]
     _has_events = False
     supports_statement_cache = True
-    # COMMENT ON exists in every supported DuckDB; initialize() re-checks, and
-    # the class default covers DDL compiled without connecting (--sql mode)
-    supports_comments = True
+    supports_comments = has_comment_support()
     supports_constraint_comments = False
     # single-statement DML rowcount comes from DuckDB's "Count" result
     supports_sane_rowcount = True
@@ -2199,7 +2181,6 @@ class Dialect(PGDialect_psycopg2):
         _register_alembic_support()
         DefaultDialect.initialize(self, connection)
         self._capabilities = get_capabilities(duckdb.__version__)
-        self.supports_comments = has_comment_support()
 
     @property
     def capabilities(self) -> "DuckDBCapabilities":
@@ -2216,11 +2197,10 @@ class Dialect(PGDialect_psycopg2):
         return res
 
     def connect(self, *cargs: Any, **cparams: Any) -> Any:
-        core_keys = get_core_config()
         preload_extensions = cparams.pop("preload_extensions", [])
         if isinstance(preload_extensions, str):
             preload_extensions = [preload_extensions]
-        ext, application_name = _prepare_connection_params(cparams, core_keys)
+        ext, application_name = _prepare_connection_params(cparams)
         config = cparams["config"]
         if supports_user_agent:
             user_agent = (
@@ -2246,7 +2226,8 @@ class Dialect(PGDialect_psycopg2):
             for filesystem in filesystems:
                 conn.register_filesystem(filesystem)
 
-            apply_config(self, conn, ext)
+            if ext:
+                apply_config(self, conn, ext)
         except BaseException:
             # Do not leak the connection (and its file lock) on setup failure.
             try:
