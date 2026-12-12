@@ -8,12 +8,40 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
-- Keep generated primary keys and server defaults available to SQLAlchemy when `duckdb_arrow=True`. A single-object ORM flush now works with Arrow enabled on the engine.
-- Read a Core SELECT as Arrow with `stream_results` or `yield_per` enabled. SQLAlchemy no longer consumes the first row before the Arrow read.
-- Report affected row counts for text DML surrounded by comments and empty statements, including writes that start with a CTE.
-- Keep Unicode and backslashes intact when a bulk insert mixes text with binary values, including inside LIST and STRUCT fields.
-- Fix `copy_from_rows()` handling of false header strings, custom CSV characters, quoted nulls, embedded line breaks and ambiguous daylight-saving times. Malformed input rows now raise a `TypeError` with the row number.
-- Reduce startup work, reuse result metadata and skip redundant SQL parsing and row reordering for Arrow inserts. Add `copy_rows` and `arrow_returning` benchmarks and a `--no-tracemalloc` timing option.
+## [2.0.1.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.1...v2.0.1.2) (2026-12-13)
+
+### Highlights
+
+- A single-object ORM flush now works with `duckdb_arrow=True` on the engine. SQLAlchemy receives the generated key and server defaults alongside the Arrow result. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Local benchmarks against 2.0.1.1 measured 54% less time to copy 100,000 rows, 16% less time for 10,000 inserts with Arrow `RETURNING`, and 13% less time for startup. These are medians from nine fresh processes per version on macOS with DuckDB 2.0.1. Remote throughput was not measured. [Benchmark details](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Bug Fixes
+
+- Core SELECTs support Arrow tables and batches with `stream_results` or `yield_per` enabled. SQLAlchemy no longer consumes the first row before the Arrow read. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Text INSERT, UPDATE, DELETE and MERGE statements report affected row counts even with surrounding comments and empty statements, including writes that start with a CTE. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Bulk inserts preserve Unicode and backslashes when strings and binary values share a column, LIST item or STRUCT field. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- `copy_from_rows()` keeps headers out of the data when `header="false"`, preserves nulls with custom CSV quoting and delimiters, and retains embedded line breaks on Python 3.10. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Repeated hours at the end of daylight saving time retain both instants when copying aware datetimes into `TIMESTAMPTZ_NS` or into `TIMESTAMPTZ` with Arrow enabled. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Maintenance
+
+- Default connections skip redundant database probes. The dialect reuses cursor metadata, avoids rescanning generated Arrow inserts and skips row ordering work when SQLAlchemy needs no sorting. Common CSV scalar values bypass unnecessary conversion checks. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Tooling and Release
+
+- The benchmark runner adds `copy_rows` and `arrow_returning` cases. Use `--no-tracemalloc` to measure elapsed time without Python allocation tracing. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Compatibility
+
+- `copy_from_rows()` raises `TypeError` with a zero-based row index for mixed positional and mapping rows, bare strings or binary rows, `None` rows and non-string inferred column names. Use one row format per call and wrap single values in one-element tuples. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Batches mixing text and binary values in one field use ordinary inserts and may take longer. Review older imports for escaped text, extra header rows, literal null markers or shifted timestamps. Existing data is unchanged. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Verification
+
+- All 27 focused regression cases passed, including 24 that failed on 2.0.1.1. Read-only MotherDuck tests passed on DuckDB 1.5.6 and 2.0.1. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- The [test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/49038021297) passed on Python 3.10 through 3.15, including SQLAlchemy's dialect suite and installed distribution checks. [Lint and type checks](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/49038021313) passed.
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.1...v2.0.1.2
 
 ## [2.0.1.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1) (2026-12-11)
 
