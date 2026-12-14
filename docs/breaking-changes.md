@@ -17,7 +17,9 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
-- **Quack transactions, retries and TLS**. Explicit transactions in AUTOCOMMIT now commit remotely and end without opening another transaction. Check writes made with the development version of [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249) if they used manual transactions. Redacted transient read errors retain retry eligibility. A lost session requires a fresh checkout. A certificate fingerprint forces TLS, so remove conflicting `disable_ssl=true` options. [Workarounds and recovery](connection-urls#quack-limitations-and-workarounds)
+## [2.0.1.3](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.2...v2.0.1.3) (2026-12-14)
+
+- **Quack transactions, retries and TLS**. Explicit transactions in AUTOCOMMIT now commit remotely and end without opening another transaction. Check writes made with the development version of [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249) if they used manual transactions. Redacted transient read errors retain retry eligibility. A lost session requires a fresh checkout. A certificate fingerprint forces TLS, so remove conflicting `disable_ssl=true` options. [Workarounds and recovery](connection-urls#quack-limitations-and-workarounds) · [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
 
 - **Quack server sessions**. With DuckDB 2.0 or newer, use [`duckdb+quack://:token@host:port/catalog`](connection-urls#quack-remotes) for remote transactions and reflection. Existing `duckdb://` engines are unchanged. Quack defaults to `NullPool` and accepts one statement at a time. Keep `duckdb_arrow` disabled. On clients without native parameter forwarding, bound values appear in server-side SQL text. Review server logging before passing sensitive data. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
 
