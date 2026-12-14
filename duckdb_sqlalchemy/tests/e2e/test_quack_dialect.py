@@ -657,8 +657,13 @@ def test_autocommit_pool_reset_preserves_explicit_rollback(
         assert conn.exec_driver_sql("SELECT count(*) FROM pending").scalar_one() == 0
 
 
-def test_missing_token_is_an_authentication_error(make_engine: EngineFactory) -> None:
-    with pytest.raises(
-        exc.ArgumentError, match="Could not find a Quack authentication token"
-    ):
+def test_missing_token_reports_first_unmet_requirement(
+    make_engine: EngineFactory,
+) -> None:
+    expected = (
+        "Could not find a Quack authentication token"
+        if Version(duckdb.__version__).major >= 2
+        else "requires DuckDB 2.0"
+    )
+    with pytest.raises(exc.ArgumentError, match=expected):
         make_engine("duckdb+quack://localhost:9494/analytics")
