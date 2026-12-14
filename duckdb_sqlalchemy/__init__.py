@@ -4398,6 +4398,14 @@ class QuackDialect(PreparedStatementsMixin, Dialect):
         conn.execute("CONNECT remote")
         return ConnectionWrapper(conn, sync_duckdb=False)
 
+    @classmethod
+    def get_pool_class(cls, url: SAURL) -> type[pool.Pool]:
+        # A Quack URL names no local database, so the base rule would pick
+        # SingletonThreadPool, which is meant for a shared :memory: database.
+        # The data lives on the server, so pool connections like any server.
+        pool_class = _pool_class_from_override(_pool_override_from_url(url))
+        return pool_class if pool_class is not None else pool.QueuePool
+
     def create_connect_args(self, url: SAURL) -> Tuple[tuple, dict]:
         validate_quack_url(url)
         return (), {"quack": get_quack_url_parts(url)}

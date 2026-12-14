@@ -1,6 +1,8 @@
 """End-to-end tests for duckdb+quack:// URLs against the shared Quack server."""
 
+import pytest
 from sqlalchemy import text
+from sqlalchemy.pool import NullPool, QueuePool
 
 from .conftest import QUACK_TEST_TOKEN, EngineFactory
 
@@ -50,3 +52,23 @@ def test_executemany_inserts_every_row(
     finally:
         with engine.begin() as conn:
             conn.execute(text("DROP TABLE IF EXISTS quack_demo.geese"))
+
+
+def test_engine_uses_queue_pool(
+    quack_server: str, make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DUCKDB_SQLALCHEMY_POOL", raising=False)
+    engine = make_engine(_quack_url(quack_server))
+    assert type(engine.pool) is QueuePool
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM quack_demo.ducks")).scalar() == 3
+
+
+def test_pool_override_still_applies(
+    quack_server: str, make_engine: EngineFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("DUCKDB_SQLALCHEMY_POOL", raising=False)
+    engine = make_engine(f"{_quack_url(quack_server)}?pool=null")
+    assert type(engine.pool) is NullPool
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM quack_demo.ducks")).scalar() == 3
