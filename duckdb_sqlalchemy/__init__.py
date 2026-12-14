@@ -503,8 +503,13 @@ class ConnectionWrapper:
 
     def __init__(self, c: duckdb.DuckDBPyConnection, sql_commit: bool = False) -> None:
         self.__c = c
-        # Quack: after CONNECT, DuckDB's commit() does not commit on the
-        # server, but the COMMIT statement does. begin() and rollback() work.
+        # Quack (sql_commit=True, set by QuackDialect.connect): after CONNECT,
+        # DuckDB's Python commit() returns without committing the transaction on
+        # the server, so the changes stay invisible there and a later COMMIT
+        # statement still commits them. The COMMIT statement does reach the
+        # server, so commit() runs it instead. begin() and rollback() already act
+        # on the server and leave no transaction open on the client, so they are
+        # unchanged.
         self._sql_commit = sql_commit
         self.notices = list()
         self._pending_cursor: Optional["weakref.ReferenceType[CursorWrapper]"] = None
@@ -605,8 +610,9 @@ class ConnectionWrapper:
         in_transaction = self._transaction_statements is not None
         self._transaction_statements = None
         if self._sql_commit:
-            # Without an open transaction (AUTOCOMMIT), COMMIT would raise
-            # "no transaction is active"; DuckDB's commit() is a no-op there.
+            # Quack: see _sql_commit in __init__. Only commit when begin() opened
+            # a transaction: without one (AUTOCOMMIT), COMMIT would raise "no
+            # transaction is active", while DuckDB's commit() is a no-op there.
             if in_transaction:
                 self.__c.execute("COMMIT")
         else:
