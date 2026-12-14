@@ -82,6 +82,8 @@ from ._pool import (
     _pool_class_from_override,
     _pool_override_from_url,
 )
+from ._prepared import PreparedStatementsMixin
+from ._quack import QuackUrlParts, get_quack_url_parts, validate_quack_url
 from ._statements import (
     DISCONNECT_ERROR_PATTERNS,
     _is_aborted_transaction_error,
@@ -223,6 +225,7 @@ register_extension_types()
 
 __all__ = [
     "Dialect",
+    "QuackDialect",
     "ConnectionWrapper",
     "CursorWrapper",
     "DBAPI",
@@ -498,8 +501,12 @@ class ConnectionWrapper:
     autocommit = False
     closed = False
 
-    def __init__(self, c: duckdb.DuckDBPyConnection) -> None:
+    def __init__(self, c: duckdb.DuckDBPyConnection, sync_duckdb: bool = True) -> None:
         self.__c = c
+        # False skips DuckDB's begin()/commit(), so each statement commits on
+        # its own. Quack sets it: after CONNECT, DuckDB's commit() does not
+        # commit on the server.
+        self._sync_duckdb = sync_duckdb
         self.notices = list()
         self._pending_cursor: Optional["weakref.ReferenceType[CursorWrapper]"] = None
         # Arrow reader handed out by a raw to_arrow_reader() call. It can
@@ -581,7 +588,8 @@ class ConnectionWrapper:
 
     def _begin(self) -> None:
         self._buffer_pending_result()
-        self.__c.begin()
+        if self._sync_duckdb:
+            self.__c.begin()
         self._transaction_statements = 0
 
     def commit(self) -> None:
@@ -597,7 +605,8 @@ class ConnectionWrapper:
                 pass
             raise
         self._transaction_statements = None
-        self.__c.commit()
+        if self._sync_duckdb:
+            self.__c.commit()
 
     def rollback(self) -> None:
         # Rolling back ends the unit of work, and it runs on every pool
@@ -4354,6 +4363,44 @@ class Dialect(PGDialect_psycopg2):
             ((schema_key, table_name), table_columns)
             for table_name, table_columns in columns.items()
         )
+
+
+class QuackDialect(PreparedStatementsMixin, Dialect):
+    """DuckDB dialect for ``duckdb+quack://host:port/database`` URLs."""
+
+    @staticmethod
+    def _attach_option(name: str, value: str) -> str:
+        """
+        Render one ATTACH option, e.g. ``TOKEN 'abc'`` or ``DISABLE_SSL true``.
+
+        Booleans and integers go in bare; anything else is a quoted string.
+        """
+        if value.lower() in {"true", "false"} or value.isdigit():
+            return f"{name.upper()} {value}"
+        escaped = value.replace("'", "''")
+        return f"{name.upper()} '{escaped}'"
+
+    def _attach_statement(self, parts: QuackUrlParts) -> str:
+        """
+        Build the ATTACH statement, e.g.
+        ``ATTACH 'quack:localhost:9494' AS remote (TOKEN 'my_token')``.
+        """
+        options = ", ".join(
+            self._attach_option(name, value)
+            for name, value in parts.attach_options.items()
+        )
+        return f"ATTACH 'quack:{parts.host}:{parts.port}' AS remote ({options})"
+
+    def connect(self, *cargs: Any, **cparams: Any) -> Any:
+        parts: QuackUrlParts = cparams["quack"]
+        conn = duckdb.connect()
+        conn.execute(self._attach_statement(parts))
+        conn.execute("CONNECT remote")
+        return ConnectionWrapper(conn, sync_duckdb=False)
+
+    def create_connect_args(self, url: SAURL) -> Tuple[tuple, dict]:
+        validate_quack_url(url)
+        return (), {"quack": get_quack_url_parts(url)}
 
 
 def _register_alembic_support() -> None:
