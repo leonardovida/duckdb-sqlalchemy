@@ -1,11 +1,24 @@
 ---
 layout: default
-title: MotherDuck
+title: MotherDuck with DuckDB SQLAlchemy
+description: Connect SQLAlchemy to MotherDuck, select a compatible DuckDB version, configure tokens and sessions, and scale concurrent readers and writers.
 ---
 
-# MotherDuck
+# Use MotherDuck with DuckDB SQLAlchemy
 
-MotherDuck connections use the `md:` database prefix.
+Use the `md:` database prefix for MotherDuck connections. Install the
+`motherduck` extra, choose a token and pooling pattern for the workload, and
+keep each engine scoped to one session context or tenant when isolation matters.
+
+## Connect an application
+
+- Start with the [version and install guidance](#duckdb-versions).
+- Pick a [connection pattern](#choose-a-connection-pattern) for scripts, readers, writers, or tenants.
+- Configure [tokens and startup options](#tokens) before creating the engine.
+- Read [reader pools](#reader-pools-with-read-scaling) for concurrent dashboards.
+- Use [session context](#session-context) or [one Duckling per tenant](#one-duckling-per-tenant) for isolation.
+- Deploy data apps with [Dives](#dives) and the dedicated [Dive guide](dives.html).
+
 Database names may not contain commas.
 
 ```python
@@ -43,7 +56,7 @@ pin `duckdb<2` next to the extra.
 When you connect to MotherDuck with DuckDB 2.0.1:
 
 - With the [December 10 storage upgrade](https://motherduck.com/docs/about-motherduck/release-notes/),
-  MotherDuck supports [triggers](types-and-caveats#triggers), shredded
+  MotherDuck supports [triggers](types-and-caveats.html#triggers), shredded
   `VARIANT` storage, and data-modifying CTEs and `NEAREST BY` joins in views
   and macros. Existing data keeps its previous format until rewritten.
   DuckLake catalogs now use the 1.1 specification. These are service changes
@@ -60,7 +73,7 @@ When you connect to MotherDuck with DuckDB 2.0.1:
   or cast the column to `TIMESTAMPTZ` in the view, when 1.x clients read it.
 - `md_list_flight_runs()`, `md_get_flight_run()` and `md_run_flight()` add
   `started_by_id` and `started_by_name` columns, and `md_get_flight_version()`
-  adds a `metadata` map. See [MotherDuck Flights](olap#motherduck-flights).
+  adds a `metadata` map. See [MotherDuck Flights](olap.html#motherduck-flights).
 
 MotherDuck publishes end-of-support dates in its
 [version lifecycle schedule](https://motherduck.com/docs/troubleshooting/version-lifecycle-schedules/)
@@ -103,19 +116,19 @@ Set `MOTHERDUCK_TOKEN` (or `motherduck_token`) in the environment and it will be
 The environment token is not added when the URL or `connect_args` already carry a credential
 (`token`, `motherduck_token`, `motherduck_oauth_token`, `oauth_token`, or `slt`), and it is never added
 for local DuckDB files.
-If you authenticate with an OAuth flow instead, pass `motherduck_oauth_token` through the
-URL or `connect_args["config"]`.
+For OAuth, pass `motherduck_oauth_token` in `connect_args["config"]`.
+Keep credentials out of URLs and avoid logging connection arguments.
 
-```bash
-export MOTHERDUCK_TOKEN="..."
-```
-
-You can also pass the token in the URL or via `connect_args`:
+For a separate read-scaling credential injected by a secret manager, use an
+explicit connection argument.
 
 ```python
+import os
+from sqlalchemy import create_engine
+
 engine = create_engine(
     "duckdb:///md:my_db",
-    connect_args={"config": {"motherduck_token": "..."}},
+    connect_args={"config": {"motherduck_token": os.environ["MOTHERDUCK_READ_SCALING_TOKEN"]}},
 )
 ```
 
@@ -430,7 +443,7 @@ and their tokens are created with the
 
 Dives are data apps stored in MotherDuck. Build the tables they read with
 SQLAlchemy, and create, version and release the Dive itself with the
-`md_*_dive` helpers. See [MotherDuck Dives](dives).
+`md_*_dive` helpers. See [MotherDuck Dives](dives.html).
 
 ## Helpers
 

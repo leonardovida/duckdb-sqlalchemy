@@ -1,6 +1,7 @@
 ---
 layout: default
-title: Breaking and behavior changes
+title: DuckDB SQLAlchemy breaking changes by release
+description: Check upgrade steps, deprecated options and behavior changes in duckdb-sqlalchemy by release, from connection URLs to reflection and result handling.
 ---
 
 # Breaking and behavior changes
@@ -17,11 +18,13 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **Documentation navigation**. The guide URLs are unchanged. Use the [driver comparison](overview.html), [troubleshooting guide](troubleshooting.html) and section search to find setup and migration advice. No application changes are required.
+
 ## [2.0.1.3](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.2...v2.0.1.3) (2026-12-14)
 
-- **Quack transactions, retries and TLS**. Explicit transactions in AUTOCOMMIT now commit remotely and end without opening another transaction. Check writes made with the development version of [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249) if they used manual transactions. Redacted transient read errors retain retry eligibility. A lost session requires a fresh checkout. A certificate fingerprint forces TLS, so remove conflicting `disable_ssl=true` options. [Workarounds and recovery](connection-urls#quack-limitations-and-workarounds) · [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
+- **Quack transactions, retries and TLS**. Explicit transactions in AUTOCOMMIT now commit remotely and end without opening another transaction. Check writes made with the development version of [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249) if they used manual transactions. Redacted transient read errors retain retry eligibility. A lost session requires a fresh checkout. A certificate fingerprint forces TLS, so remove conflicting `disable_ssl=true` options. [Workarounds and recovery](connection-urls.html#quack-limitations-and-workarounds) · [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
 
-- **Quack server sessions**. With DuckDB 2.0 or newer, use [`duckdb+quack://:token@host:port/catalog`](connection-urls#quack-remotes) for remote transactions and reflection. Existing `duckdb://` engines are unchanged. Quack defaults to `NullPool` and accepts one statement at a time. Keep `duckdb_arrow` disabled. On clients without native parameter forwarding, bound values appear in server-side SQL text. Review server logging before passing sensitive data. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+- **Quack server sessions**. With DuckDB 2.0 or newer, use [`duckdb+quack://:token@host:port/catalog`](connection-urls.html#quack-remotes) for remote transactions and reflection. Existing `duckdb://` engines are unchanged. Quack defaults to `NullPool` and accepts one statement at a time. Keep `duckdb_arrow` disabled. On clients without native parameter forwarding, bound values appear in server-side SQL text. Review server logging before passing sensitive data. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
 
 ## [2.0.1.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.1...v2.0.1.2) (2026-12-13)
 
@@ -34,8 +37,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## [2.0.1.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1) (2026-12-11)
 
-- **MotherDuck session context**. The dialect passes `session_context`, `motherduck_session_context` and `session_context.<key>` at startup. Use an updated extension on DuckDB 1.5.6 or newer and one engine per context. Earlier clients, conflicting parameter forms and rotating paths with different contexts raise `ValueError`. Engine helpers omit context from their URL labels. See [session context](motherduck#session-context). [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
-- **Trigger inspection and Alembic**. DuckDB 2.0 and newer expose [`get_triggers()`](types-and-caveats#triggers). Online Alembic operations that rebuild a table with triggers now raise `CommandError` before losing the triggers. Drop and recreate them explicitly around the batch. Offline migrations cannot perform this check. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- **MotherDuck session context**. The dialect passes `session_context`, `motherduck_session_context` and `session_context.<key>` at startup. Use an updated extension on DuckDB 1.5.6 or newer and one engine per context. Earlier clients, conflicting parameter forms and rotating paths with different contexts raise `ValueError`. Engine helpers omit context from their URL labels. See [session context](motherduck.html#session-context). [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- **Trigger inspection and Alembic**. DuckDB 2.0 and newer expose [`get_triggers()`](types-and-caveats.html#triggers). Online Alembic operations that rebuild a table with triggers now raise `CommandError` before losing the triggers. Drop and recreate them explicitly around the batch. Offline migrations cannot perform this check. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
 - **Autoincrement in translated schemas**. On SQLAlchemy 2.0.59 and 2.1.10, implicit sequences work with `schema_translate_map` again. Inserts without `RETURNING` also use the full generated sequence name without PostgreSQL truncation. No model changes are needed. [#244](https://github.com/leonardovida/duckdb-sqlalchemy/issues/244) [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
 - **Commented transaction commands**. Standalone raw transaction ends surrounded by comments or extra semicolons start a new DuckDB transaction inside a SQLAlchemy transaction. Later writes previously committed immediately. Call `commit()` to retain them. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
 - **Inspector cache**. Indexes and foreign keys reuse the column names read by the same Inspector. Call `clear_cache()` after schema changes. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
@@ -334,7 +337,7 @@ CHANGELOG.md lists 1.5.1.1, 1.5.1.2 and 1.5.1.3 separately, but those versions w
 
 ## [0.18.0](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v0.17.0...v0.18.0) (2025-12-24)
 
-- **Package renamed from `duckdb_engine`** - The distribution is `duckdb-sqlalchemy` and the module is `duckdb_sqlalchemy`. Uninstall `duckdb-engine`, install `duckdb-sqlalchemy`, and change imports to `duckdb_sqlalchemy`. `duckdb://` URLs keep working, and `duckdb+duckdb_sqlalchemy://` (since 1.5.5.11) selects this driver if both packages are installed. See the [migration guide](migration-from-duckdb-engine). [#2](https://github.com/leonardovida/duckdb-sqlalchemy/pull/2)
+- **Package renamed from `duckdb_engine`** - The distribution is `duckdb-sqlalchemy` and the module is `duckdb_sqlalchemy`. Uninstall `duckdb-engine`, install `duckdb-sqlalchemy`, and change imports to `duckdb_sqlalchemy`. `duckdb://` URLs keep working, and `duckdb+duckdb_sqlalchemy://` (since 1.5.5.11) selects this driver if both packages are installed. See the [migration guide](migration-from-duckdb-engine.html). [#2](https://github.com/leonardovida/duckdb-sqlalchemy/pull/2)
 
 The sections below come from upstream [Mause/duckdb_engine](https://github.com/Mause/duckdb_engine) releases before the fork and are kept for context.
 

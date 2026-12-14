@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% seo %}
+  {% if page.home %}
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareSourceCode",
+      "name": {{ site.title | jsonify }},
+      "description": {{ page.description | jsonify }},
+      "programmingLanguage": "Python",
+      "url": "{{ '/' | absolute_url }}",
+      "codeRepository": "{{ site.repo_url }}",
+      "license": "{{ site.repo_url }}/blob/main/LICENSE.txt",
+      "downloadUrl": "{{ site.pypi_url }}",
+      "runtimePlatform": "Python 3",
+      "keywords": ["DuckDB", "SQLAlchemy", "MotherDuck", "Python ORM", "Parquet"]
+    }
+  </script>
+  {% else %}
+  <link rel="alternate" type="text/markdown" href="https://raw.githubusercontent.com/leonardovida/duckdb-sqlalchemy/main/docs/{{ page.name }}">
+  {% endif %}
+  <link rel="alternate" type="text/plain" title="Guide index for agents" href="{{ '/llms.txt' | relative_url }}">
+  <link rel="icon" href="{{ '/assets/duck.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="preload" href="{{ '/assets/dm-sans.woff2' | relative_url }}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ '/assets/docs.css' | relative_url }}">
+  <script defer src="{{ '/assets/docs.js' | relative_url }}"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top">
+    <nav class="wrap bar" aria-label="Main">
+      <a class="brand" href="{{ '/' | relative_url }}">
+        <img src="{{ '/assets/duck.svg' | relative_url }}" width="38" height="38" alt="">
+        duckdb-sqlalchemy
+      </a>
+      <a class="wide" href="{{ '/#guides' | relative_url }}">Guides</a>
+      <a class="wide" href="{{ '/types-and-caveats.html' | relative_url }}">Reference</a>
+      <a class="wide" href="{{ site.repo_url }}/tree/main/examples">Examples</a>
+      <button id="open-search" hidden aria-label="Search documentation" aria-haspopup="dialog">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <span class="wide">Search docs</span><kbd class="wide">/</kbd>
+      </button>
+      <a class="github" href="{{ site.repo_url }}">GitHub <span aria-hidden="true">↗</span></a>
+      <a class="compact" href="{{ '/#guides' | relative_url }}">Guides</a>
+    </nav>
+  </header>
+
+  {% if page.home %}
+  <main id="main">
+    <div class="hero">
+      <div class="wrap">
+        <h1>DuckDB for <br>SQLAlchemy</h1>
+        <p>Use <strong>duckdb-sqlalchemy</strong> to query Parquet, map Python models and connect to MotherDuck.</p>
+        <div class="actions">
+          <a class="primary" href="{{ '/getting-started.html' | relative_url }}">Get started <span aria-hidden="true">→</span></a>
+          <a href="{{ '/overview.html' | relative_url }}">Compare drivers</a>
+        </div>
+      </div>
+    </div>
+    <div class="wrap intro">
+      <article>{{ content }}</article>
+      <aside class="paths">
+        <h2>Common tasks</h2>
+        <a href="orm.html">Generate IDs with the ORM</a>
+        <a href="parquet.html">Query a Parquet file</a>
+        <a href="motherduck.html">Connect to MotherDuck</a>
+        <a href="migration-from-duckdb-engine.html">Migrate from duckdb-engine</a>
+        <a href="troubleshooting.html">Fix a connection error</a>
+      </aside>
+    </div>
+    <div class="wrap directory" id="guides">
+      <h2>All guides</h2>
+      <nav class="groups" aria-label="All guides">{% include navigation.html %}</nav>
+    </div>
+  </main>
+  {% else %}
+  <div class="wrap reader">
+    <nav class="sidebar groups" aria-label="Documentation">{% include navigation.html %}</nav>
+    <main id="main">
+      <a class="back" href="{{ '/#guides' | relative_url }}">← All guides</a>
+      <article>{{ content }}</article>
+      <div class="source">
+        <a href="{{ site.repo_url }}/blob/main/docs/{{ page.name }}">View Markdown</a>
+        <a href="#main">Back to top ↑</a>
+      </div>
+    </main>
+    <nav class="toc" aria-label="On this page" hidden>
+      <h2>On this page</h2>
+    </nav>
+  </div>
+  {% endif %}
+
+  <footer>
+    <nav class="wrap" aria-label="Project">
+      <a href="{{ site.repo_url }}">GitHub</a>
+      <a href="{{ site.pypi_url }}">PyPI</a>
+      <a href="{{ site.repo_url }}/releases">Releases</a>
+      <a href="{{ site.repo_url }}/issues">Issues</a>
+      <a href="{{ '/llms.txt' | relative_url }}">llms.txt</a>
+      <a href="{{ '/llms-full.txt' | relative_url }}">Full text</a>
+      <a href="{{ site.repo_url }}/blob/main/LICENSE.txt">MIT license</a>
+    </nav>
+  </footer>
+
+  <dialog id="search" aria-label="Search documentation">
+    <form method="dialog">
+      <input type="search" autocomplete="off" placeholder="Search guides, settings and errors" aria-label="Search guides, settings and errors">
+      <button>Close</button>
+    </form>
+    <div role="status"></div>
+    <nav aria-label="Search results"></nav>
+  </dialog>
+</body>
+</html>

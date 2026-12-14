@@ -1,9 +1,23 @@
 ---
 layout: default
-title: Connection URLs
+title: DuckDB SQLAlchemy connection URLs
+description: Choose a SQLAlchemy URL for in-memory DuckDB, local files, MotherDuck or a remote Quack server. Configure TLS, pool overrides and routing.
 ---
 
-# Connection URLs
+# DuckDB SQLAlchemy connection URLs
+
+Use a standard SQLAlchemy URL for local DuckDB, an `md:` database for
+MotherDuck, or the `duckdb+quack://` scheme for a full Quack session. Build
+URLs with SQLAlchemy or this package's helpers when values need validation or
+escaping.
+
+## Choose a URL
+
+- Use [`duckdb://`](#common-examples) for a file or in-memory database.
+- Add [DuckDB settings](#config-in-the-query-string) to a local URL.
+- Use [`MotherDuckURL`](#motherduck-url-helper) for MotherDuck routing.
+- Use [`duckdb+quack://`](#quack-remotes) for remote transactions and reflection.
+- Read [pool defaults](#pool-defaults) when selecting an engine lifecycle.
 
 DuckDB URLs follow the standard SQLAlchemy shape:
 
@@ -100,18 +114,13 @@ url = MotherDuckURL(
 
 ## Manual escaping
 
-If you build URLs manually and your token contains special characters, escape it:
+For a literal query value containing reserved characters, use the URL helper
+or percent-encode the value once. For example, a space in a session name
+becomes `%20`. Encoding does not protect secrets. Let the dialect read
+`MOTHERDUCK_TOKEN` from the process environment so tokens stay out of URLs,
+logs and error reports.
 
-```python
-import os
-from urllib.parse import quote_plus
-from sqlalchemy import create_engine
-
-escaped = quote_plus(os.environ["MOTHERDUCK_TOKEN"])
-engine = create_engine(f"duckdb:///md:my_db?motherduck_token={escaped}")
-```
-
-See [motherduck.md](motherduck) for MotherDuck-specific examples and options.
+See [MotherDuck configuration](motherduck.html) for MotherDuck-specific examples and options.
 
 ## Quack remotes
 
@@ -177,7 +186,7 @@ on loopback. An empty pin, a mismatched certificate or a pin combined with
 ### Quack limitations and workarounds
 
 These limitations were verified with DuckDB 2.0.0 and 2.0.1. The
-[Quack test bench](performance#quack-test-bench) runs real client and server
+[Quack test bench](performance.html#quack-test-bench) runs real client and server
 processes on both SQLAlchemy 2.0 and 2.1 in CI.
 
 **Parameters and logging.** A read-only probe on each new session checks
@@ -219,7 +228,7 @@ to verify behavior against a new client or server version.
 **Arrow and local data.** DuckDB 2.0 cannot export Arrow results or
 register client data in a proxied session. Leave `duckdb_arrow` disabled.
 For local and remote joins, use a regular `duckdb://` engine with
-[ATTACH or quack_query](olap#quack-remote-queries). Revisit this restriction
+[ATTACH or quack_query](olap.html#quack-remote-queries). Revisit this restriction
 when the connected driver supports relation materialization and Arrow export.
 
 ### Apache Superset integration status
@@ -247,7 +256,7 @@ opens the existing file read-only.
 
 ## Pool defaults
 
-Pooling behavior is described in [configuration.md](configuration)
+Pooling behavior is described in [configuration](configuration.html)
 (QueuePool for local files and named `:memory:name` databases, NullPool for
 MotherDuck and Quack, SingletonThreadPool for `:memory:` and empty `duckdb://` URLs) and
 can be overridden with `poolclass`. A plain `:memory:` database is private to

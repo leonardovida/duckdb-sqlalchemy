@@ -1,13 +1,24 @@
 ---
 layout: default
-title: Performance and exact values
+title: DuckDB SQLAlchemy performance and exact values
+description: Choose between SQLAlchemy inserts, Arrow ingestion and COPY. Measure memory, profile DuckDB queries and preserve exact numeric values.
 ---
 
-# Performance and exact values
+# DuckDB SQLAlchemy performance and exact values
 
-Choose the data path that matches the source and the required result shape.
-Run the benchmarks on your hardware and representative data before changing
-production thresholds.
+Choose the data path that matches the source and required result shape. Use
+ordinary SQLAlchemy inserts when bind processors or defaults matter, direct
+Arrow ingestion for already-typed data, and bounded Arrow readers for large
+SELECT results. Measure thresholds with the local benchmark before changing
+production settings.
+
+## Choose a performance path
+
+- [Ordinary and bulk inserts](#ordinary-and-bulk-inserts) preserve SQLAlchemy behavior while optimizing eligible batches.
+- [Direct Arrow ingestion](#direct-arrow-ingestion) avoids Python row conversion when the source is already typed.
+- [Bounded Arrow reads](#bounded-arrow-reads) limit client memory for large result sets.
+- [Reflection](#reflection) explains catalog query counts and inspector caching.
+- Use [benchmark commands](#reproduce-timings-and-memory) and [profiling](#profiling-and-query-tags) for evidence.
 
 ## Ordinary and bulk inserts
 
@@ -225,7 +236,7 @@ Correctness and the reflection query budget are required checks. Timing
 differences are recorded; noisy CI timing alone does not fail a merge.
 
 For large loads, COPY from Parquet can avoid Python value conversion entirely;
-see [analytical queries and COPY helpers](olap). CSV serialization honors
+see [analytical queries and COPY helpers](olap.html). CSV serialization honors
 single-character delimiter (`delim`, `delimiter` or `sep`), quote and escape
 options. Prefer typed Arrow/Parquet for binary, nested and exact decimal data.
 

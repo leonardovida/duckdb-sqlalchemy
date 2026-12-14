@@ -1,9 +1,10 @@
 ---
 layout: default
-title: MotherDuck Dives
+title: MotherDuck Dives with SQLAlchemy
+description: Build, version and embed a MotherDuck Dive with Python and SQLAlchemy. Query live data and release a specific version to users.
 ---
 
-# MotherDuck Dives
+# Build and deploy MotherDuck Dives with SQLAlchemy
 
 A [Dive](https://motherduck.com/docs/key-tasks/dives/) is an interactive data
 app stored in MotherDuck: a React component that queries live data with the
@@ -15,6 +16,14 @@ itself from the same code.
 
 The complete workflow runs in
 [`examples/motherduck_dive.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_dive.py).
+
+## Dive workflow
+
+- Write a component with `useSQLQuery` and explicit `required_resources`.
+- [Deploy from Python](#deploy-from-python) only when content changes.
+- [Review and release](#review-and-release-versions) a version before embedding it.
+- [Feed fresh data](#feed-dives-with-fresh-data) before serving readers.
+- [Embed a fixed version](#embed-a-dive-in-your-application) with a short-lived session.
 
 ## Write the component
 
@@ -133,7 +142,7 @@ edit in the UI does not change what customers see.
 A Dive reads whatever the database holds when it runs, so the job that loads
 the data and the job that deploys the Dive can share the same engine. For
 Dives that many people open at once, serve the data from
-[read scaling replicas](motherduck#reader-pools-with-read-scaling): run
+[read scaling replicas](motherduck.html#reader-pools-with-read-scaling) and run
 `CREATE SNAPSHOT OF <database>` after your load commits so the replicas pick
 up the new data right away.
 
@@ -213,4 +222,4 @@ delete_stmt = select(deleted.c.success)
 
 The status columns need DuckDB 1.5.4 or newer, and `md_list_dives` returns
 `required_resources` from DuckDB 1.5.2. See
-[columns by DuckDB version](olap#columns-by-duckdb-version) for details.
+[columns by DuckDB version](olap.html#columns-by-duckdb-version) for details.

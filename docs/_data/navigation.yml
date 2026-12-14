@@ -1,0 +1,25 @@
+- title: Start here
+  links:
+    - [getting-started, Getting started]
+    - [overview, Choosing a driver]
+    - [migration-from-duckdb-engine, Migrate from duckdb-engine]
+    - [troubleshooting, Troubleshooting]
+- title: Connect
+  links:
+    - [connection-urls, Connection URLs and Quack]
+    - [configuration, Settings and pools]
+    - [motherduck, MotherDuck]
+    - [dives, MotherDuck Dives]
+- title: Work with data
+  links:
+    - [orm, ORM and reflection]
+    - [parquet, Read and write Parquet]
+    - [olap, Table functions and COPY]
+    - [pandas-jupyter, pandas and Jupyter]
+    - [alembic, Alembic migrations]
+- title: Reference
+  links:
+    - [types-and-caveats, Types and SQL behavior]
+    - [performance, Performance and Arrow]
+    - [adoption, Compatibility and testing]
+    - [breaking-changes, Changes by version]

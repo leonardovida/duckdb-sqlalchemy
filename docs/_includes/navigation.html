@@ -1,0 +1,9 @@
+{% for section in site.data.navigation %}
+  <section>
+    <h3>{{ section.title }}</h3>
+    {% for item in section.links %}
+      {% assign url = item[0] | append: ".html" | prepend: "/" %}
+      <a href="{{ url | relative_url }}"{% if page.url == url %} aria-current="page"{% endif %}>{{ item[1] }}</a>
+    {% endfor %}
+  </section>
+{% endfor %}

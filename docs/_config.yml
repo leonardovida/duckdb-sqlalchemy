@@ -1,6 +1,10 @@
 title: duckdb-sqlalchemy
-description: DuckDB SQLAlchemy dialect for DuckDB and MotherDuck
-theme: jekyll-theme-cayman
+description: A Python SQLAlchemy dialect for DuckDB and MotherDuck
+url: https://leonardovida.github.io
+baseurl: /duckdb-sqlalchemy
+repo_url: https://github.com/leonardovida/duckdb-sqlalchemy
+pypi_url: https://pypi.org/project/duckdb-sqlalchemy/
+lang: en
 plugins:
   - jekyll-seo-tag
   - jekyll-sitemap
