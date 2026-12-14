@@ -1,11 +1,21 @@
 ---
 layout: default
-title: Configuration
+title: DuckDB SQLAlchemy engine configuration
+description: Set memory limits, threads, read-only mode and connection pools. Load DuckDB extensions and register filesystems from SQLAlchemy.
 ---
 
-# Configuration
+# Configure DuckDB SQLAlchemy engines
 
-DuckDB configuration can be supplied via `connect_args` or URL query params.
+Pass DuckDB settings through `connect_args["config"]` or URL query parameters.
+Use `read_only` as a top-level connect argument, choose a pool deliberately for
+in-memory databases, and keep MotherDuck routing options on MotherDuck URLs.
+
+## Choose a configuration method
+
+- Use [`connect_args`](#connect_args-basics) for typed Python values and objects such as filesystems.
+- Use [URL query parameters](#url-query-configuration) for deploy-time settings.
+- Read [pool defaults and concurrency](#pool-defaults-and-concurrency) before sharing `:memory:` engines across threads.
+- Use the [checkpoint helper](#checkpoint-helper) when a checkpoint must be coordinated with SQLAlchemy's transaction state.
 
 ## `connect_args` basics
 
@@ -53,7 +63,7 @@ engine = create_engine("duckdb:///analytics.db", connect_args={"read_only": True
 - MotherDuck path-query options (`attach_mode`, `session_name`, `access_mode`,
   `connection_timeout`, and related keys) are handled specially for
   `md:`/`motherduck:` URLs, where they move into the database string. For local files they are ordinary DuckDB config. See
-  [motherduck.md](motherduck) and [connection-urls.md](connection-urls).
+  [MotherDuck configuration](motherduck.html) and [connection URLs](connection-urls.html).
 
 ## Preload extensions
 
@@ -105,7 +115,7 @@ engine = create_engine(
   database or a file when several threads share data, for example in a web
   application or a thread pool.
 - Local file paths also use `QueuePool` so ORM and `Session` workloads can reuse a live DuckDB connection.
-- [Quack](connection-urls#quack-remotes) uses `NullPool` by default so each checkout gets its own remote session.
+- [Quack](connection-urls.html#quack-remotes) uses `NullPool` by default so each checkout gets its own remote session.
 - MotherDuck defaults to `NullPool` to avoid keeping cloud sessions open unless you opt into pooling.
 
 Override with `poolclass` if you need a different pooling strategy:

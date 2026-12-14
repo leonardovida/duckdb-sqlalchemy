@@ -1,46 +1,81 @@
 ---
 layout: default
-title: Migration from duckdb_engine
+title: Migrate from duckdb-engine to duckdb-sqlalchemy
+description: Switch Python packages without changing the DuckDB file, verify the SQLAlchemy driver, update imports and check reflection, sequences and migrations.
 ---
 
-# Migration from duckdb_engine
+# Migrate from duckdb-engine to duckdb-sqlalchemy
 
-`duckdb-sqlalchemy` is the recommended package name for new work in this repository. If you are coming from `duckdb_engine`, migrate as follows:
+Keep your local `duckdb:///file.duckdb` URL. Replace the installed dialect and
+update direct imports. Both distributions register `duckdb://`, so build a fresh
+environment for the trial and keep the original lockfile for rollback. There is
+no file conversion step.
+
+[Compare the two packages](overview.html) before changing an application that
+depends on a particular version of `duckdb-engine`.
 
 ## Package and import rename
 
-Replace the existing dialect distribution:
+| What changes | Before | After |
+| --- | --- | --- |
+| Distribution | `duckdb-engine` | `duckdb-sqlalchemy` |
+| Python module | `duckdb_engine` | `duckdb_sqlalchemy` |
+| Local URL | `duckdb:///shop.duckdb` | `duckdb:///shop.duckdb` |
+| SQLAlchemy | Check your installed version | 2.0 or 2.1 |
+
+Replace the dependency in your project and regenerate the lockfile. If a
+dependency still pulls in `duckdb-engine`, check its requirements before
+continuing. For an existing disposable test environment, run the following.
 
 ```sh
-pip uninstall duckdb-engine
-pip install duckdb-sqlalchemy
+python -m pip uninstall duckdb-engine
+python -m pip install duckdb-sqlalchemy
+python -m pip check
 ```
 
-Update imports:
+If your code imports only `sqlalchemy.create_engine`, there's no dialect import to
+change. Replace explicit imports such as `from duckdb_engine import Dialect` with
+`from duckdb_sqlalchemy import Dialect`. Check other imported names individually.
+For [MotherDuck](motherduck.html), install `"duckdb-sqlalchemy[motherduck]"`.
+
+## Verify the active driver
+
+Restart Python or your notebook kernel. Run this in the environment your
+application actually uses.
 
 ```python
-from duckdb_sqlalchemy import Dialect, URL, MotherDuckURL
+from sqlalchemy import create_engine, text
+
+engine = create_engine("duckdb:///:memory:")
+assert engine.dialect.driver == "duckdb_sqlalchemy"
+with engine.connect() as conn:
+    assert conn.execute(text("SELECT 42")).scalar_one() == 42
 ```
 
-SQLAlchemy URLs use the `duckdb://` driver name in both packages. Existing URLs continue to work. Both distributions register that name, so install one per environment. The explicit URL `duckdb+duckdb_sqlalchemy:///:memory:` selects this driver when resolving a registration collision.
+If you need to disambiguate registrations while diagnosing a conflict,
+`duckdb+duckdb_sqlalchemy:///:memory:` explicitly selects this dialect.
 
-## Notes
+## Check behavior before switching
 
-- The package name is now `duckdb-sqlalchemy` and the module is `duckdb_sqlalchemy`.
-- The dialect remains registered as `duckdb` for SQLAlchemy.
-- Connection setup no longer probes the default isolation level, matching `duckdb_engine` lifecycle behavior.
-- Reflection without a schema (`inspect(engine).get_table_names()`, `has_table`,
-  `MetaData.reflect`) lists the current database and schema. Single-object lookup
-  and existence checks follow DuckDB's unqualified name resolution: temporary
-  objects, the current schema, then the search path.
-  `duckdb_engine` looked across every schema and attached database. Pass
-  `schema=` to reflect other schemas.
-- `duckdb://` with no database uses `SingletonThreadPool`, like `:memory:`.
-- Before switching, validate application results for exact decimals/large integers,
-  NULL versus NaN, timezone values, nested data, and generated keys. Check
-  query counts, memory and transaction rollback on representative workloads.
-- Use [performance guidance](performance) for bulk/Arrow APIs and
-  [adoption evidence](adoption) for downstream integration proposals.
-- See [motherduck.md](motherduck) for MotherDuck-specific behavior.
-- See the [README](https://github.com/leonardovida/duckdb-sqlalchemy#readme)
-  for project lineage.
+1. **Use a copy of the database.** Keep the DuckDB client version fixed where
+   compatible to isolate the dialect change. Check [URL syntax](connection-urls.html).
+   A host or credentials in a standard `duckdb://` URL now raise `ArgumentError`.
+2. **Compare reflected tables.** Listing tables without a schema returns only the
+   current database and schema. Explicitly pass `schema="catalog.schema"` for
+   attached databases. Single-table lookup follows DuckDB's name resolution,
+   including temporary objects and the search path. [Reflection rules](types-and-caveats.html#reflection)
+3. **Review generated DDL.** Existing explicit sequences can stay. Check
+   [generated primary keys](orm.html) on newly created tables and review Alembic
+   autogeneration before applying it. A custom [Alembic implementation](alembic.html)
+   takes precedence over the built-in one.
+4. **Compare results and failure paths.** Check decimals, large integers, NULL
+   versus NaN, timestamps, nested values, transaction rollback and peak memory
+   with representative data. Look for code that assumes [savepoints or row locks](types-and-caveats.html#unsupported-statements).
+
+## Roll back
+
+Switch back to the original environment and lockfile. If you also changed the
+DuckDB version or applied DDL, use the pre-migration database copy to reproduce
+the baseline. Reinstalling a package cannot reverse writes or migrations.
+
+Review [behavior changes by release](breaking-changes.html) before rolling out.

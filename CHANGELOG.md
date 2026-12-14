@@ -8,6 +8,8 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Redesigned the [documentation](https://leonardovida.github.io/duckdb-sqlalchemy/) with section search, a driver comparison, runnable ORM and Parquet guides, troubleshooting and a plain-text guide index for coding agents.
+
 ## [2.0.1.3](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.2...v2.0.1.3) (2026-12-14)
 
 ### Highlights

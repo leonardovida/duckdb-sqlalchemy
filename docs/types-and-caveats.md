@@ -1,13 +1,25 @@
 ---
 layout: default
-title: Types and Caveats
+title: DuckDB SQLAlchemy types and caveats
+description: Look up DuckDB types, execution options, schema reflection, sequence defaults, numeric precision and unsupported SQLAlchemy operations.
 ---
 
-# Types and Caveats
+# DuckDB SQLAlchemy types and caveats
+
+Most SQLAlchemy core types map directly to DuckDB. Use
+`duckdb_sqlalchemy.datatypes` for nested, unsigned, nanosecond, spatial, and
+other DuckDB-specific types. This guide also documents result ownership,
+reflection, unsupported statements, and behavior that differs from other
+SQLAlchemy dialects.
+
+## Find the relevant caveat
+
+- Start with [type support](#type-support) and [execution options](#execution-options).
+- Read [reflection](#reflection) before generating metadata or migrations.
+- Check [unsupported statements](#unsupported-statements) and [adapted statements](#statements-the-dialect-adapts) when porting applications.
+- See [numeric precision](#numeric-precision) and [auto-increment](#auto-increment-columns) for value and key behavior.
 
 ## Type support
-
-Most SQLAlchemy core types map directly to DuckDB. DuckDB-specific helpers live in `duckdb_sqlalchemy.datatypes`.
 
 | Type | DuckDB name | Notes |
 | --- | --- | --- |
@@ -75,13 +87,13 @@ with engine.connect().execution_options(
 
 | Option | Default | Effect | Guide |
 | --- | --- | --- | --- |
-| `duckdb_arrow` | `False` | SELECT results are Arrow tables (`result.arrow`, `result.all()`) or bounded batch readers (`result.batches()`). Requires `pyarrow`. | [Arrow results](olap#arrow-results) |
-| `duckdb_copy_threshold` | `10000` | Row count at which an `executemany` INSERT loads through a registered Arrow table (pandas as a fallback) and one `INSERT ... SELECT`. `0` disables it. | [Ordinary and bulk inserts](performance#ordinary-and-bulk-inserts) |
+| `duckdb_arrow` | `False` | SELECT results are Arrow tables (`result.arrow`, `result.all()`) or bounded batch readers (`result.batches()`). Requires `pyarrow`. | [Arrow results](olap.html#arrow-results) |
+| `duckdb_copy_threshold` | `10000` | Row count at which an `executemany` INSERT loads through a registered Arrow table (pandas as a fallback) and one `INSERT ... SELECT`. `0` disables it. | [Ordinary and bulk inserts](performance.html#ordinary-and-bulk-inserts) |
 | `insertmanyvalues_page_size` | `1000` | SQLAlchemy's batch size for multi-row VALUES inserts below the copy threshold. | |
-| `duckdb_arraysize` (or `arraysize`) | `1` | Rows `fetchmany()` returns without a size, for `stream_results` workloads. | [Streaming reads](olap#streaming-reads) |
-| `duckdb_retry_on_transient` | `False` | Retries an idempotent statement once after a transient error. | [Transient retry](motherduck#transient-retry-opt-in) |
-| `duckdb_retry_count` | `0` | Number of retries after a transient error. | [Transient retry](motherduck#transient-retry-opt-in) |
-| `duckdb_retry_backoff` | none | Seconds to wait before each retry. | [Transient retry](motherduck#transient-retry-opt-in) |
+| `duckdb_arraysize` (or `arraysize`) | `1` | Rows `fetchmany()` returns without a size, for `stream_results` workloads. | [Streaming reads](olap.html#streaming-reads) |
+| `duckdb_retry_on_transient` | `False` | Retries an idempotent statement once after a transient error. | [Transient retry](motherduck.html#transient-retry-opt-in) |
+| `duckdb_retry_count` | `0` | Number of retries after a transient error. | [Transient retry](motherduck.html#transient-retry-opt-in) |
+| `duckdb_retry_backoff` | none | Seconds to wait before each retry. | [Transient retry](motherduck.html#transient-retry-opt-in) |
 | `duckdb_insertmanyvalues_page_size` | | Deprecated alias for `insertmanyvalues_page_size`. | |
 
 `exact_decimal_division=True` is an engine argument, not an execution option.
@@ -101,7 +113,7 @@ connection, to avoid the memory cost.
 
 Arrow batch readers own their result until consumed or closed; another statement
 on that connection raises `InvalidRequestError` while the reader remains active.
-See [performance guidance](performance) for streaming and direct Arrow ingestion.
+See [performance guidance](performance.html) for streaming and direct Arrow ingestion.
 
 ## Row counts and regular expressions
 
@@ -173,7 +185,7 @@ for trigger in inspect(conn).get_triggers("orders", schema="main"):
 Each dictionary includes `name`, `timing`, `event`, `columns`, `for_each`,
 `comment` and `sql`. The list is empty for a table without triggers.
 Call `inspector.clear_cache()` after DDL. Recreating a reflected table
-does not copy its triggers. [Alembic](alembic#tables-with-triggers) checks
+does not copy its triggers. [Alembic](alembic.html#tables-with-triggers) checks
 for them before an online batch rebuild.
 
 DuckDB 2.0.1 rejects `RETURNING` on tables with `FOR EACH ROW` triggers.
@@ -237,7 +249,7 @@ DuckDB does not support these, so the statements SQLAlchemy emits for them fail:
   outer transaction keeps its changes
 - adding or dropping UNIQUE, FOREIGN KEY, or CHECK constraints on an existing
   table (`ALTER TABLE ... ADD CONSTRAINT`); see
-  [Alembic integration](alembic) for a batch-mode workaround
+  [Alembic integration](alembic.html) for a batch-mode workaround
 
 ## Statements the dialect adapts
 
@@ -412,11 +424,11 @@ DuckDB 2.0 is supported for local databases on Python 3.11 and newer.
 
 - MotherDuck accepts DuckDB 2.0.1 clients and rejects DuckDB 2.0.0 clients.
   Install `duckdb-sqlalchemy[motherduck]` for MotherDuck, as described in the
-  [MotherDuck guide](motherduck#duckdb-versions).
+  [MotherDuck guide](motherduck.html#duckdb-versions).
 - `TIMESTAMPTZ_NS` columns reflect as `TimestampTzNs`, so a reflected table
   re-created with `create()` keeps nanosecond precision.
 - Statements executed with `duckdb_arrow=True` run as DuckDB relations. See
-  [Arrow results on DuckDB 2.0](performance#arrow-results-on-duckdb-20) for
+  [Arrow results on DuckDB 2.0](performance.html#arrow-results-on-duckdb-20) for
   what that changes.
 - Arrow methods called on a DBAPI cursor without `duckdb_arrow=True`, such as
   `result.cursor.to_arrow_table()`, emit a DuckDB `UserWarning` about an extra

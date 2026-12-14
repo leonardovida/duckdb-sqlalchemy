@@ -1,14 +1,28 @@
 ---
 layout: default
-title: Pandas and Jupyter
+title: Pandas and Jupyter with DuckDB
+description: Register a pandas DataFrame, use read_sql_query and to_sql, or run DuckDB queries in a Jupyter notebook through SQLAlchemy.
 ---
 
-# Pandas and Jupyter
+# Use pandas and Jupyter with DuckDB SQLAlchemy
 
-These examples require pandas 2.2 or newer. Older pandas releases do not
-support SQLAlchemy 2.x engines.
-pandas 3 needs SQLAlchemy 2.0.36 or newer, and DuckDB 1.4.4 or newer to read
-its default `str` columns; with older DuckDB releases, use pandas 2.x.
+Install the pandas extra to query a DataFrame from DuckDB or load a SQL
+result into pandas.
+
+```sh
+python -m pip install "duckdb-sqlalchemy[pandas]"
+```
+
+The extra requires pandas 2.2 or newer. For pandas 3, use SQLAlchemy 2.0.36+
+and DuckDB 1.4.4+ to read the default `str` columns. With older DuckDB
+releases, use pandas 2.x.
+
+## Choose a pandas workflow
+
+- [Register a DataFrame](#register-a-dataframe) for temporary analytical joins.
+- Use [`read_sql_query()` and `to_sql()`](#read_sql--to_sql) for ordinary table round trips.
+- Use [bulk writes](#bulk-writes-from-dataframes) when the source is a large DataFrame or row collection.
+- Use [Jupyter](#jupyter-ipython-sql) when a notebook should execute SQL directly.
 
 ## Register a DataFrame
 
@@ -23,21 +37,19 @@ df = pd.DataFrame({"id": [1, 2], "name": ["Ada", "Grace"]})
 
 with engine.connect() as conn:
     conn.execute(text("register(:name, :df)"), {"name": "people", "df": df})
-    rows = conn.execute(text("select * from people")).fetchall()
+    rows = conn.execute(text("SELECT name FROM people ORDER BY id")).scalars().all()
+    assert rows == ["Ada", "Grace"]
 ```
 
-Registration lasts for the lifetime of the DuckDB connection. Inside a
-transaction block:
-
-```python
-with engine.begin() as conn:
-    conn.execute(text("register(:name, :df)"), {"name": "people", "df": df})
-    rows = conn.execute(text("select * from people")).fetchall()
-```
+The view belongs to the underlying DuckDB connection. Register and query on
+the same checkout. A pooled connection may outlive its `with` block, so choose
+unique names or unregister views when reusing connections across requests.
 
 ## read_sql / to_sql
 
-Pandas works with the SQLAlchemy engine:
+Use `to_sql()` to create a table and `read_sql()` to read it back. The
+example uses a new in-memory database. On an existing table, `if_exists="replace"`
+drops its contents and schema before writing.
 
 ```python
 import pandas as pd
@@ -46,7 +58,8 @@ from sqlalchemy import create_engine
 engine = create_engine("duckdb:///:memory:")
 
 pd.DataFrame({"a": [1, 2]}).to_sql("t", engine, index=False, if_exists="replace")
-result = pd.read_sql("select * from t", engine)
+result = pd.read_sql("SELECT * FROM t ORDER BY a", engine)
+assert result["a"].tolist() == [1, 2]
 ```
 
 Parameters are supported. Wrap the SQL in `text()` so SQLAlchemy binds the
@@ -56,19 +69,23 @@ named parameters:
 from sqlalchemy import text
 
 result = pd.read_sql_query(
-    text("select * from t where a >= :min_a"),
+    text("SELECT * FROM t WHERE a >= :min_a"),
     engine,
-    params={"min_a": 1},
+    params={"min_a": 2},
 )
+assert result["a"].tolist() == [2]
 ```
 
 ## Bulk writes from DataFrames
 
-For large DataFrame writes, register the DataFrame and insert from it directly:
+For a large DataFrame, register it once and let DuckDB insert the rows.
 
 ```python
-from sqlalchemy import Column, Integer, MetaData, String, Table, text
+import pandas as pd
+from sqlalchemy import Column, Integer, MetaData, String, Table, create_engine, text
 
+engine = create_engine("duckdb:///:memory:")
+df = pd.DataFrame({"id": [1, 2], "name": ["Ada", "Grace"]})
 people = Table(
     "people", MetaData(), Column("id", Integer), Column("name", String)
 )
@@ -76,16 +93,17 @@ people = Table(
 with engine.begin() as conn:
     people.create(conn)
     conn.execute(text("register(:name, :df)"), {"name": "people_df", "df": df})
-    conn.execute(text("INSERT INTO people SELECT * FROM people_df"))
+    conn.execute(text("INSERT INTO people (id, name) SELECT id, name FROM people_df"))
+    assert conn.scalar(text("SELECT count(*) FROM people")) == 2
 ```
 
-If you already have rows in Python (dicts or tuples), an executemany INSERT of
-10,000 rows or more uses the bulk insert fast path by default. Lower
-`duckdb_copy_threshold` to use it for smaller batches, or set it to 0 to
-disable it:
+For rows already in Python, eligible batches of at least 10,000 rows can use
+the [bulk insert path](performance.html#ordinary-and-bulk-inserts). Lower
+`duckdb_copy_threshold` to consider smaller batches, or set it to 0 to disable
+it. This configuration example appends two more rows, below the new threshold.
 
 ```python
-rows = df.to_dict(orient="records")
+rows = [{"id": 3, "name": "Lin"}, {"id": 4, "name": "Kai"}]
 with engine.begin() as conn:
     conn = conn.execution_options(duckdb_copy_threshold=1000)
     conn.execute(people.insert(), rows)
@@ -93,4 +111,20 @@ with engine.begin() as conn:
 
 ## Jupyter (IPython SQL)
 
-DuckDB works with `jupysql`/`ipython-sql`. Configure the SQLAlchemy engine and use the notebook extension to run SQL directly against DuckDB.
+Install JupySQL and the dialect in the environment used by the notebook kernel.
+
+```sh
+python -m pip install jupysql duckdb-sqlalchemy
+```
+
+Run these IPython commands in a notebook cell. The result is one row with
+the value `42`.
+
+```text
+%load_ext sql
+%sql duckdb:///:memory:
+%sql SELECT 42
+```
+
+An in-memory engine created in another cell may use a different connection.
+Use a [file URL](connection-urls.html#common-examples) to query an existing database.

@@ -1,34 +1,50 @@
-# Documentation
+# DuckDB SQLAlchemy documentation
 
-This folder contains focused, task-oriented guides that keep the main README short. Start with the section closest to your workflow and follow the links as needed.
+[Open the site](https://leonardovida.github.io/duckdb-sqlalchemy/) or browse the
+source guides below.
 
-## Guides
+| Task | Guides |
+| --- | --- |
+| Pick a driver and install it | [Compare drivers](overview.md) · [Get started](getting-started.md) · [Migrate from duckdb-engine](migration-from-duckdb-engine.md) |
+| Connect an application | [URLs and Quack](connection-urls.md) · [Configuration](configuration.md) · [MotherDuck](motherduck.md) · [Dives](dives.md) |
+| Query data | [ORM](orm.md) · [Parquet](parquet.md) · [Table functions and COPY](olap.md) · [pandas and Jupyter](pandas-jupyter.md) |
+| Manage a schema | [Alembic](alembic.md) · [Types and SQL behavior](types-and-caveats.md) |
+| Diagnose problems | [Troubleshooting](troubleshooting.md) · [Performance](performance.md) · [Compatibility](adoption.md) · [Behavior changes](breaking-changes.md) |
 
-- [overview.md](overview.md) - High-level overview and quick start
-- [getting-started.md](getting-started.md) - Minimal install + setup walkthrough
-- [migration-from-duckdb-engine.md](migration-from-duckdb-engine.md) - Migration guide from older dialects
-- [connection-urls.md](connection-urls.md) - URL formats, helpers, and manual escaping
-- [motherduck.md](motherduck.md) - Connection patterns and MotherDuck-specific options
-- [dives.md](dives.md) - Building and deploying MotherDuck Dives from Python
-- [configuration.md](configuration.md) - `connect_args`, extension preloads, and filesystem registration
-- [olap.md](olap.md) - Table functions (`read_parquet`, `read_csv_auto`) and ATTACH examples
-- [pandas-jupyter.md](pandas-jupyter.md) - DataFrame registration and notebook usage
-- [types-and-caveats.md](types-and-caveats.md) - Supported types, parameter binding, and gotchas
-- [alembic.md](alembic.md) - Alembic integration notes
-- [performance.md](performance.md) - Exact values, bulk loading and profiling
-- [adoption.md](adoption.md) - Ecosystem adoption and validation
-- [breaking-changes.md](breaking-changes.md) - Breaking and behavior changes by version
+See the [example scripts](../examples/README.md) for complete workflows.
 
-## Project references
+## Preview a documentation change
 
-- [CHANGELOG.md](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/CHANGELOG.md) - Release notes
+From the repository root, use Ruby with Jekyll 3.10, `jekyll-seo-tag` and
+`jekyll-sitemap` installed, plus Python 3.10 or newer. This builds the site
+with the same project prefix used on GitHub Pages.
 
-## Examples
+```sh
+JEKYLL_ENV=production jekyll build --source docs --destination site/duckdb-sqlalchemy
+python3 scripts/build_docs.py site/duckdb-sqlalchemy
+python3 -m http.server 8000 --bind 127.0.0.1 --directory site
+```
 
-The `examples/` directory contains runnable scripts, listed in
-[examples/README.md](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/README.md).
-Start with
-[examples/local_quickstart.py](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/local_quickstart.py)
-for DuckDB or
-[examples/motherduck_quickstart.py](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_quickstart.py)
-for MotherDuck.
+Open [the local homepage](http://127.0.0.1:8000/duckdb-sqlalchemy/).
+Repeat both build steps after editing Markdown. The second step checks
+internal links, anchors, descriptions and sitemap coverage. It also generates
+`search.json` from the rendered sections, copies [the agent index](../llms.txt)
+and builds `llms-full.txt` from the current guides. The historical archive
+remains available as a separate link.
+
+## Add a guide
+
+1. Create a Markdown file with `layout: default`, a unique title and a specific
+   description in the YAML front matter. Use one H1 and descriptive H2 sections.
+2. Add the page to [navigation](./_data/navigation.yml), this list and
+   [the agent index](../llms.txt). Use the published `.html` paths in guide
+   links. Preserve section anchors when revising a published page.
+3. Run code samples against disposable local data and include expected results.
+   Label examples that need credentials, write remote data or incur charges.
+4. Preview the page, check the search results and review the mobile layout.
+   Pull requests build and check the site. Merging a documentation change to
+   `main` deploys it through [GitHub Pages](../.github/workflows/pages.yml).
+
+The site uses a locally hosted DM Sans Latin variable font from
+[Fontsource](https://fontsource.org/fonts/dm-sans) under the
+[SIL Open Font License](assets/dm-sans-LICENSE.txt).

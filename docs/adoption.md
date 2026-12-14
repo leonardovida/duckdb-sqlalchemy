@@ -1,65 +1,72 @@
 ---
 layout: default
-title: Ecosystem adoption
+title: Compatibility and testing for the DuckDB SQLAlchemy dialect
+description: Check the Python, SQLAlchemy and DuckDB version matrix, optional dependencies, installed distribution tests and live MotherDuck integration coverage.
 ---
 
-# Ecosystem adoption
+# Compatibility and testing
 
-The package registers the `duckdb://` dialect for SQLAlchemy Core, ORM,
-pandas/Jupyter and MotherDuck. Wider adoption requires published releases,
-reproducible compatibility evidence and acceptance by downstream maintainers.
+Use the [package metadata](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/pyproject.toml)
+to resolve dependencies and the [CI runs](https://github.com/leonardovida/duckdb-sqlalchemy/actions/workflows/pythonapp.yaml)
+to check a specific change. The local dialect and remote services have different
+client requirements.
 
-## Reviewable integration recipe
+## Supported combinations
 
-```sh
-python -m pip uninstall duckdb-engine
-python -m pip install duckdb-sqlalchemy
-```
+| Component | Choose |
+| --- | --- |
+| Python | 3.10 through 3.15 |
+| SQLAlchemy | 2.0 or 2.1. Python 3.14+ needs at least 2.0.45. SQLAlchemy 2.1 needs Python 3.11+. |
+| Local DuckDB | 1.3.0 through 2.0.x. Use 1.x on Python 3.10 and 2.x on Python 3.15. |
+| Quack | Python 3.11+, DuckDB 2.0+ and [the Quack extension](connection-urls.html#quack-remotes) |
+| MotherDuck | Install `"duckdb-sqlalchemy[motherduck]"` for the [compatible client range](motherduck.html#duckdb-versions). |
+| Optional integrations | `[arrow]` installs PyArrow 22+. `[pandas]` installs pandas 2.2+. Check [pandas 3 requirements](pandas-jupyter.html). |
+
+## What CI checks
+
+The [Python workflow](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/.github/workflows/pythonapp.yaml)
+covers the minimum dependency set, DuckDB 1.x and 2.x, SQLAlchemy 2.0 and 2.1,
+the upstream dialect suite, Windows and macOS jobs, Quack and installed wheels
+and source distributions. It checks optional packages independently. Prerelease
+jobs are informational. The full local [nox matrix](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/noxfile.py)
+is larger than the hosted matrix.
+
+## Check an integration
+
+Run this in a fresh environment with the dialect installed. It exercises a
+real transaction and confirms that the intended driver loaded.
 
 ```python
 from sqlalchemy import create_engine, text
 
 engine = create_engine("duckdb:///:memory:")
+assert engine.dialect.driver == "duckdb_sqlalchemy"
+with engine.begin() as conn:
+    conn.execute(text("CREATE TABLE probe AS SELECT 42 AS answer"))
 with engine.connect() as conn:
-    assert conn.execute(text("SELECT 42")).scalar_one() == 42
+    assert conn.scalar(text("SELECT answer FROM probe")) == 42
 ```
 
-Both distributions register `duckdb://`. Install one dialect distribution per
-environment. Applications that must coexist with another registration can use
-`duckdb+duckdb_sqlalchemy:///:memory:` to select this driver explicitly.
-See [migration guidance](migration-from-duckdb-engine) for imports, reflection,
-transactions and data validation.
-
-## Evidence for documentation and integration proposals
-
-A proposal to DuckDB, MotherDuck or another downstream project should include:
-
-- The released package version and supported Python/SQLAlchemy/DuckDB versions.
-- An executable connection example and a link to [CI](https://github.com/leonardovida/duckdb-sqlalchemy/actions).
-- Upstream SQLAlchemy suite results and explicitly unsupported capabilities.
-- Wheel/sdist installation checks with neither optional library, Arrow only
-  and pandas only; Windows/macOS tests.
-- Real MotherDuck integration results for a service-supported DuckDB version.
-- [Reproducible performance measurements](performance), with source shape,
-  versions, native memory limits and validation checks stated.
-- A tested rollback/migration recipe for users of `duckdb-engine`.
-
-This repository does not imply endorsement by DuckDB or MotherDuck.
-Track acceptance and publication separately from code readiness.
+When integrating a downstream tool, record the installed versions and verify
+its own connection, DDL, reflection and result handling. Include the
+[driver migration and rollback steps](migration-from-duckdb-engine.html) and
+[reproducible benchmarks](performance.html#reproduce-timings-and-memory) if
+performance matters. This independent project does not imply endorsement by
+DuckDB, MotherDuck or a downstream tool.
 
 ## Real MotherDuck validation
 
-The `MotherDuck integration` workflow runs manually and weekly when the
-repository secret `MOTHERDUCK_TOKEN` is configured. Optional repository
-variables `MOTHERDUCK_TEST_DATABASE` and `MOTHERDUCK_DUCKDB_VERSION`
-choose an existing accessible database and a service-supported DuckDB version.
-Without credentials the workflow explicitly reports that it did not run.
+The [MotherDuck workflow](https://github.com/leonardovida/duckdb-sqlalchemy/actions/workflows/motherduck.yml)
+runs weekly and on request. Missing credentials fail the job. See the run for
+the actual client versions and results. The service tests cover connection,
+query execution, reflection, batch Arrow reads and pooled reuse. The separate
+[example scripts](https://github.com/leonardovida/duckdb-sqlalchemy/tree/main/examples)
+create and remove temporary databases and can incur usage charges.
 
-Locally:
+To run just the integration tests from a development checkout, supply
+`MOTHERDUCK_TOKEN` through your environment. Use `MOTHERDUCK_TEST_DATABASE` to
+select an existing accessible database if needed.
 
 ```sh
-MOTHERDUCK_TOKEN=... pytest -q duckdb_sqlalchemy/tests/test_integration.py -k motherduck --remote-data -rs
+pytest -q duckdb_sqlalchemy/tests/test_integration.py -k motherduck --remote-data -rs
 ```
-
-The test checks connection, query execution, reflection, batch Arrow reads and
-pooled reuse. It does not create or change persistent user tables.

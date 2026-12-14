@@ -1,15 +1,40 @@
 # duckdb-sqlalchemy
 
-> SQLAlchemy dialect for DuckDB and MotherDuck. It supports SQLAlchemy Core and ORM (2.0 and 2.1), reflection, Alembic, pandas and Arrow, COPY helpers, and MotherDuck connection helpers. Install with `pip install duckdb-sqlalchemy`, import `duckdb_sqlalchemy`, and connect with `sqlalchemy.create_engine("duckdb:///...")`.
+> duckdb-sqlalchemy is a Python dialect for running SQLAlchemy Core and ORM on DuckDB. Use it for SQLAlchemy 2 applications, schema reflection, Alembic migrations, Parquet, pandas, Arrow and MotherDuck. The native duckdb package alone is enough for SQL without SQLAlchemy.
+
+## Create a DuckDB engine
+
+Install `python -m pip install duckdb-sqlalchemy` in the active interpreter. The import name is `duckdb_sqlalchemy`. Both this fork and its upstream `duckdb-engine` register the same URL scheme. Install only one dialect per environment.
+
+```python
+from sqlalchemy import create_engine, text
+
+engine = create_engine("duckdb:///:memory:")
+assert engine.dialect.driver == "duckdb_sqlalchemy"
+with engine.connect() as conn:
+    assert conn.scalar(text("SELECT 42")) == 42
+```
+
+For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb:///shop.duckdb` for a file that persists between runs.
+
+## Choose a driver and workflow
+
+- [Compare duckdb-sqlalchemy, duckdb-engine and native DuckDB](https://leonardovida.github.io/duckdb-sqlalchemy/overview.html) covers generated primary keys, Alembic and database limits.
+- [Getting started](https://leonardovida.github.io/duckdb-sqlalchemy/getting-started.html) includes a repeatable file-backed example.
+- [ORM and reflection](https://leonardovida.github.io/duckdb-sqlalchemy/orm.html) covers typed models, generated IDs and sessions.
+- [Parquet round trip](https://leonardovida.github.io/duckdb-sqlalchemy/parquet.html) runs without input files, pandas or PyArrow.
+- [Troubleshooting](https://leonardovida.github.io/duckdb-sqlalchemy/troubleshooting.html) covers plugin lookup, missing tables, SERIAL, locks and URL errors.
+- [Full Markdown guides](https://leonardovida.github.io/duckdb-sqlalchemy/llms-full.txt) combines current guidance in one file. Historical changes are linked separately.
 
 ## Quick facts
 
-- URLs: `duckdb:///:memory:`, `duckdb:///relative/file.duckdb`, `duckdb:////absolute/file.duckdb`, `duckdb:///md:my_db` (MotherDuck). Always three slashes before the database. A host, port, user or password in the URL raises `ArgumentError`.
+- URLs: `duckdb:///:memory:`, `duckdb:///relative/file.duckdb`, `duckdb:////absolute/file.duckdb`, `duckdb:///md:my_db` (MotherDuck). For these URLs a host, port, user or password raises `ArgumentError`.
+- [Quack](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) uses `duckdb+quack://:token@host:port/catalog`, DuckDB 2.0+, Python 3.11+ and NullPool by default. Use `URL.create` and TLS. Check server parameter logging. Do not enable `duckdb_arrow` on a Quack session.
 - DuckDB settings go in the URL query (`?threads=4`) or `connect_args={"config": {...}}`. The URL wins.
 - MotherDuck reads the token from the `MOTHERDUCK_TOKEN` (or `motherduck_token`) environment variable. Do not put tokens in URLs that are logged.
 - Default pools: `SingletonThreadPool` for `:memory:` (one private database per thread), `QueuePool` for files and named `:memory:name` databases (shared across the process), `NullPool` for MotherDuck. Override with `poolclass=`.
-- Compatibility: Python 3.10 to 3.15. SQLAlchemy 2.0.0+ (2.0.45+ on Python 3.14 and newer, SQLAlchemy 2.1 needs Python 3.11+). DuckDB 1.3.0 to 2.0.x (DuckDB 2.x needs Python 3.11+, Python 3.15 needs DuckDB 2.x). MotherDuck accepts DuckDB 1.4.1 to 1.5.6 only: install `duckdb-sqlalchemy[motherduck]`.
-- The package replaces `duckdb-engine`. Do not install both: each registers the `duckdb://` dialect.
+- Compatibility: Python 3.10 to 3.15. SQLAlchemy 2.0.0+ (2.0.45+ on Python 3.14 and newer, SQLAlchemy 2.1 needs Python 3.11+). DuckDB 1.3.0 to 2.0.x (DuckDB 2.x needs Python 3.11+, Python 3.15 needs DuckDB 2.x). For MotherDuck install `duckdb-sqlalchemy[motherduck]`. The extra allows DuckDB 1.4.1 through 1.5.x and 2.0.1, excluding 2.0.0. Check [service versions](https://motherduck.com/docs/duckdb-versions.json) before changing the client.
+- Use `duckdb+duckdb_sqlalchemy:///:memory:` to name this driver explicitly.
 
 ## Public API
 
@@ -23,8 +48,8 @@
 
 ## Execution options
 
-- `duckdb_arrow=True`: SELECT results as Arrow (`result.arrow`, `result.all()`, or streaming `result.batches()`); supports `with ... as result:`.
-- `duckdb_copy_threshold` (default 10000): row count at which an `executemany` INSERT loads through Arrow. `0` disables it.
+- `duckdb_arrow=True`: SELECT results as Arrow (`result.arrow`, `result.all()`, or streaming `result.batches()`). Supports `with ... as result:`.
+- `duckdb_copy_threshold` (default 10000) sets the minimum row count for eligible bulk inserts through Arrow or pandas. `0` disables it.
 - `duckdb_arraysize`: rows per `fetchmany()` with `stream_results=True`.
 - `duckdb_retry_on_transient`, `duckdb_retry_count`, `duckdb_retry_backoff`: opt-in retries for idempotent statements.
 - `create_engine(..., exact_decimal_division=True)`: exact DECIMAL division.
@@ -40,24 +65,22 @@
 - Autoincrement integer primary keys use a sequence named `<table>_<column>_seq`, created and dropped with the table (override with `duckdb_sequence_name`).
 - Alembic needs no implementation class in `env.py`. The dialect registers `DuckDBImpl` when Alembic is loaded.
 
-## Docs
+## Reference and integrations
 
-- [Getting started](https://leonardovida.github.io/duckdb-sqlalchemy/getting-started.html): install and first queries for local DuckDB and MotherDuck
-- [Overview](https://leonardovida.github.io/duckdb-sqlalchemy/overview.html): what the dialect provides
-- [Connection URLs](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html): URL formats, `URL` and `MotherDuckURL` helpers, escaping, pool overrides
-- [Configuration](https://leonardovida.github.io/duckdb-sqlalchemy/configuration.html): `connect_args`, extensions, filesystems, pool defaults, `checkpoint`
-- [MotherDuck](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html): tokens, attach modes, reader pools, multiple writers, transient retry, supported DuckDB versions
-- [MotherDuck Dives](https://leonardovida.github.io/duckdb-sqlalchemy/dives.html): build and deploy Dives from Python
-- [OLAP workflows](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html): table functions, Arrow results, streaming reads, COPY helpers, Parquet export, ATTACH, MotherDuck `md_*` functions
-- [Pandas and Jupyter](https://leonardovida.github.io/duckdb-sqlalchemy/pandas-jupyter.html): DataFrame registration and notebook use
-- [Types and caveats](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html): type mapping, execution options, reflection rules, unsupported and adapted statements, numeric precision, autoincrement
-- [Performance and exact values](https://leonardovida.github.io/duckdb-sqlalchemy/performance.html): bulk insert paths and when they fall back, Arrow ingestion, benchmarks
-- [Alembic integration](https://leonardovida.github.io/duckdb-sqlalchemy/alembic.html): migrations and batch mode
-- [Migration from duckdb_engine](https://leonardovida.github.io/duckdb-sqlalchemy/migration-from-duckdb-engine.html): switching packages
-- [Breaking and behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html): every behavior change by version
+- [Connection URLs](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html) - URL formats, `URL` and `MotherDuckURL` helpers, escaping, pool overrides
+- [Configuration](https://leonardovida.github.io/duckdb-sqlalchemy/configuration.html) - `connect_args`, extensions, filesystems, pool defaults, `checkpoint`
+- [MotherDuck](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html) - tokens, attach modes, reader pools, multiple writers, transient retry, supported DuckDB versions
+- [MotherDuck Dives](https://leonardovida.github.io/duckdb-sqlalchemy/dives.html) - build and deploy Dives from Python
+- [OLAP workflows](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html) - table functions, Arrow results, streaming reads, COPY helpers, Parquet export, ATTACH, MotherDuck `md_*` functions
+- [Pandas and Jupyter](https://leonardovida.github.io/duckdb-sqlalchemy/pandas-jupyter.html) - DataFrame registration and notebook use
+- [Types and caveats](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html) - type mapping, execution options, reflection rules, unsupported and adapted statements, numeric precision, autoincrement
+- [Performance and exact values](https://leonardovida.github.io/duckdb-sqlalchemy/performance.html) - bulk insert paths and when they fall back, Arrow ingestion, benchmarks
+- [Alembic integration](https://leonardovida.github.io/duckdb-sqlalchemy/alembic.html) - migrations and batch mode
+- [Migration from duckdb_engine](https://leonardovida.github.io/duckdb-sqlalchemy/migration-from-duckdb-engine.html) - switching packages
+- [Breaking and behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html) - every behavior change by version
 
 ## Optional
 
-- [Ecosystem adoption](https://leonardovida.github.io/duckdb-sqlalchemy/adoption.html): tools that use the dialect
-- [Changelog](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/CHANGELOG.md): release notes
-- [Examples](https://github.com/leonardovida/duckdb-sqlalchemy/tree/main/examples): runnable scripts
+- [Compatibility and testing](https://leonardovida.github.io/duckdb-sqlalchemy/adoption.html) lists supported combinations and CI coverage
+- [Changelog](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/CHANGELOG.md) - release notes
+- [Examples](https://github.com/leonardovida/duckdb-sqlalchemy/tree/main/examples) - runnable scripts

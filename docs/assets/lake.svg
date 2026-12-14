@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 940 510" fill="#103d35">
+  <defs>
+    <path id="pine" d="M0 0l-4 18 2-1-6 15 3-1-7 17 5-2-9 19 5-1-9 16h18v6h4v-6h18l-9-16 5 1-9-19 5 2-7-17 3 1-6-15 2 1z"/>
+    <path id="grove" d="M0 0l5-19 2 7 9-30 6 24 6-14 3 16 6-26 8 24 6-8 3 11 8-39 6 32 6-9 4 14 7-27 6 22 3-5 5 11 8-33 8 32 6-11 5 10 5-19 6 16 4-5 6 8 8-30 7 31 7-9 3 8 7-19 6 19 6-11 5 13 3-4 4 12z"/>
+    <path id="reed" d="M0 0q1-71-28-124Q-1-90 6-29q-1-74 32-155Q17-108 14-50q16-49 57-74Q28-80 17 0z"/>
+    <path id="bird" d="M0 4Q13-6 25 6 33-5 52 0 36 2 26 12 13 2 0 4"/>
+    <pattern id="lines" width="12" height="6" patternUnits="userSpaceOnUse"><path d="M0 0h12" stroke="#fff6de" stroke-width="2"/></pattern>
+  </defs>
+
+  <!-- Sunset and distant shoreline -->
+  <circle cx="511" cy="229" r="180" fill="#ffcb58"/>
+  <path d="M185 123h172l-136 5h-36zm30 14h193l-93 3h-70zm404 34h183l-136 6zm-23-9 149-4v4zM266 196l159-3-26 4H268z" fill="#fff6de"/>
+  <use xlink:href="#bird" transform="translate(234 95) rotate(-13) scale(.8)"/>
+  <use xlink:href="#bird" transform="translate(285 61) rotate(8) scale(.55)"/>
+  <use xlink:href="#bird" transform="translate(318 85) rotate(-8) scale(.38)"/>
+  <path fill="#e7bc6c" d="M142 290q72-9 110-28l30-8 42-24 34 8 59-37 34 13 31-5 31 27 79-46 26 8 83-43 35 14 68-22 64 19 72-20v173H142z"/>
+  <path fill="#98b89e" d="M81 310q105-2 164-37l27-7 55-29 88 31 97-10 57 1 49-33 32-7 85-52 28 9 68-51 28-5 81-27v237H81z"/>
+  <path fill="#659985" d="M133 308l105-23 42-21 94 27 158-28 64-5 59-21 25-2 112-46 87-3 61-16v161H133z"/>
+  <g fill="#417e6e">
+    <use xlink:href="#grove" transform="translate(220 316) scale(.72 .58)"/>
+    <use xlink:href="#grove" transform="translate(582 306) scale(.92)"/>
+    <use xlink:href="#grove" transform="translate(719 285) scale(1.2 1.5)"/>
+    <path d="M500 316l179-45 128-17 133-66v143z"/>
+  </g>
+  <g fill="#215949">
+    <use xlink:href="#pine" transform="translate(703 224) scale(.75)"/>
+    <use xlink:href="#pine" transform="translate(731 198) scale(1.1)"/>
+    <use xlink:href="#pine" transform="translate(770 151) scale(1.7)"/>
+    <use xlink:href="#pine" transform="translate(806 179) scale(1.1)"/>
+    <use xlink:href="#pine" transform="translate(832 122) scale(1.85)"/>
+    <use xlink:href="#pine" transform="translate(889 83) scale(2.4)"/>
+    <path d="M616 315q73-45 186-60l138-81v160z"/>
+  </g>
+  <path d="M750 320l190-110v125z"/>
+  <use xlink:href="#pine" transform="translate(914 49) scale(3.1)"/>
+  <use xlink:href="#pine" transform="translate(850 169) scale(1.7)"/>
+  <use xlink:href="#pine" transform="translate(792 211) scale(1.12)"/>
+
+  <!-- Horizontal reflections -->
+  <path fill="#add3b8" d="M56 320l884-8v198H0l196-19-99-9 133-12-52-16 85-14-155-9 139-22-128-12 104-17-155-12 174-15-107-15 117-8z"/>
+  <path fill="#fff6de" d="M39 326l482-8-26 9zm29 29 318-11-88 12zM0 397l428-19-80 12zm0 42 323-21-46 13zm71 33 332-27-81 19zm-40 23 136-9-34 7zm612-167 244-4-48 5zm-70 57 297-21-59 12zm88 27 108-3-38 7z"/>
+  <path fill="#ffdc79" d="M374 311h278l-26 42 81 8-81 20 74 9-99 10 84 15-101 10 50 12-112 14-16 59H319l145-24-49-13 100-21-122-9 83-23-133-7 66-25z"/>
+  <path fill="url(#lines)" d="M185 388l605-13-96 35-422 14zm30 95 501-30-13 57H84z"/>
+  <path d="M232 370l216-6-30 7zm126 12 318-20-20 11zm-99 15 272-6-12 6zm174 13 320-17-60 12zm-95 13 265-8-91 10zm186 13 174-11-31 6zm-169 11 141-10-25 7zm-159-5 114-11-40 8z" fill="#417e6e"/>
+
+  <!-- Mallard -->
+  <path d="M393 365q-67-28-27-83c12-17 29-20 29-37l-7-29c-4-51 29-78 76-69 45 9 60 51 35 97-8 16-2 19 31 21 54 3 86 39 134 36l53-5-26 26 12-1q-33 46-121 50z"/>
+  <path fill="#276f56" d="M390 209c6-40 49-62 85-45 38 18 27 62-4 86l32-9-22 21-45 12-38-11q6-19-8-54"/>
+  <path d="M391 199c14-35 47-42 74-31-50-2-42 21-74 31m80-23q37 44-25 69 44-8 49-37l-17-7 7-4z"/>
+  <path fill="#ffb332" d="M399 206c-18 17-44 13-65 16-16 2-13 13 3 16 36 7 55-8 76-6z"/>
+  <path d="M326 231q50 7 77-11-23 18-75 13zm40-8 18-2-8 4z"/>
+  <circle cx="427" cy="199" r="10" fill="#fff6de"/>
+  <circle cx="426" cy="199" r="7"/>
+  <circle cx="423" cy="196" r="2" fill="white"/>
+  <path fill="#fff6de" d="M391 256q48 19 103-8l2 13q-66 37-115 6z"/>
+  <path fill="#b7512c" d="M383 270q36 28 115-6 34 31-7 94l-92 3q-75-26-16-91"/>
+  <path fill="#e58140" d="M372 295q-11 28 5 47-22-12-5-47m11 10q5 30 24 40-30-10-24-40m15 6q11 17 23 22-16 1-23-22"/>
+  <path fill="#fff6de" d="M490 299c39-52 123 31 198 16-25 33-81 51-157 48l-94-1q39-27 53-63"/>
+  <path fill="#669d87" d="M472 321c31-99 119 9 198-9q-112 65-198 9"/>
+  <path d="M489 312c57-71 125 35 192-4q-97 72-192 4"/>
+  <path fill="#fff6de" d="M515 306q53 22 116 22-72 12-116-22"/>
+  <path fill="#276f56" d="M546 317q51 23 89 12-35 20-89-12"/>
+  <path d="M237 369l199-10 300 1-159 12-283 1 100-3z"/>
+  <path d="M310 377l324-3-67 7zm67 12 225-6-123 10zm82 10 120-6-31 6z" fill="#215949"/>
+  <!-- Near shore -->
+  <path d="M425 510l179-24-79-3 130-16-14-6 105-18 24-32 170-46v145z"/>
+  <use xlink:href="#reed" transform="translate(805 480) rotate(6)"/>
+  <use xlink:href="#reed" transform="translate(843 472) rotate(-12) scale(1.2)"/>
+  <use xlink:href="#reed" transform="translate(915 475) scale(1.5)"/>
+  <use xlink:href="#reed" transform="translate(749 478) rotate(-28) scale(.64)"/>
+  <g stroke="#103d35" stroke-linecap="round">
+    <path d="M781 463q-3-72-34-137m122 151q-3-100 29-196" fill="none" stroke-width="4"/>
+    <path d="M742 313l15 37m148-91-12 38" stroke-width="13"/>
+  </g>
+  <path fill="#276f56" d="M737 479q68-39 181-28l-119 12 81 3-211 34 112-24z"/>
+</svg>

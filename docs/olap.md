@@ -1,11 +1,22 @@
 ---
 layout: default
-title: OLAP workflows
+title: OLAP queries and bulk data workflows
+description: Query Parquet and CSV with DuckDB table functions, load rows with COPY, read Arrow batches and join attached databases using SQLAlchemy.
 ---
 
-# OLAP workflows
+# DuckDB OLAP workflows with SQLAlchemy
 
-DuckDB exposes analytics-friendly table functions like `read_parquet` and `read_csv_auto`. The helpers in `duckdb_sqlalchemy.olap` make these easy to use with SQLAlchemy.
+Use DuckDB table functions as the source of a SQLAlchemy `select()`. You can
+join a CSV file to a table, filter a Parquet scan or query MotherDuck metadata.
+Use the COPY helpers to move data between tables and files.
+
+## Query files and choose a result format
+
+- Start with [`read_parquet`](parquet.html) or [`read_csv_auto`](#explicit-csv-settings) for files.
+- Use [`duckdb_arrow=True`](#arrow-results) and [`batches()`](performance.html#bounded-arrow-reads) for large result sets.
+- Use [`insert_from_arrow()`](#bulk-writes) or the [COPY helpers](#copy-helpers) for typed bulk loads.
+- Use [`quack_query()`](#quack-remote-queries) for one remote query, or a [Quack URL](connection-urls.html#quack-remotes) for a full remote session.
+- Use [MotherDuck helpers](#motherduck-metadata) for account metadata and [Dives](#motherduck-dives-as-code) for data apps.
 
 ```python
 from sqlalchemy import select
@@ -83,7 +94,7 @@ The helper names DuckDB's released columns by default: on DuckDB 2.0 and newer,
 ## Quack remote queries
 
 For a whole remote session, including transactions and schema inspection,
-use [`duckdb+quack://`](connection-urls#quack-remotes) on DuckDB 2.0 or newer.
+use [`duckdb+quack://`](connection-urls.html#quack-remotes) on DuckDB 2.0 or newer.
 
 DuckDB 1.5.3 ships Quack as a core extension. Use `quack_query` for stateless
 remote queries and name the returned columns for SQLAlchemy:
@@ -211,7 +222,7 @@ reference. The classification runs remotely and may incur usage charges.
 
 Helpers such as `md_create_dive`, `md_update_dive_content` and
 `md_update_dive_status` create, version and release Dives from SQLAlchemy. See
-the [MotherDuck Dives guide](dives) for a deploy workflow, embedding and the
+the [MotherDuck Dives guide](dives.html) for a deploy workflow, embedding and the
 full helper reference.
 
 ## MotherDuck Flights
@@ -357,8 +368,8 @@ Notes:
   work with `stream_results` or `yield_per` set on the engine. Pass the size
   to `result.batches()` to control Arrow batch size.
 - Requires `pyarrow` in your environment.
-- See [Bounded Arrow reads](performance#bounded-arrow-reads) and
-  [Arrow results on DuckDB 2.0](performance#arrow-results-on-duckdb-20) for
+- See [Bounded Arrow reads](performance.html#bounded-arrow-reads) and
+  [Arrow results on DuckDB 2.0](performance.html#arrow-results-on-duckdb-20) for
   streaming ownership and DuckDB 2.0 relation behavior.
 
 ## Streaming reads

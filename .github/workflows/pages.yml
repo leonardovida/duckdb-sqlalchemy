@@ -5,36 +5,55 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "llms.txt"
+      - "scripts/build_docs.py"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "docs/**"
+      - "README.md"
+      - "llms.txt"
+      - "scripts/build_docs.py"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/configure-pages@v6
+        if: github.event_name != 'pull_request'
+      - run: mkdir -p _site
       - uses: actions/jekyll-build-pages@v1
         with:
           source: docs
           destination: _site
+      - name: Build search and agent docs, check links and metadata
+        run: python3 scripts/build_docs.py _site
       - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'pull_request'
         with:
           path: _site
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request'
+    permissions:
+      pages: write
+      id-token: write
     runs-on: ubuntu-latest
     environment:
       name: github-pages
