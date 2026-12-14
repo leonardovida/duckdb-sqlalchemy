@@ -501,12 +501,11 @@ class ConnectionWrapper:
     autocommit = False
     closed = False
 
-    def __init__(self, c: duckdb.DuckDBPyConnection, sync_duckdb: bool = True) -> None:
+    def __init__(self, c: duckdb.DuckDBPyConnection, sql_commit: bool = False) -> None:
         self.__c = c
-        # False skips DuckDB's begin()/commit(), so each statement commits on
-        # its own. Quack sets it: after CONNECT, DuckDB's commit() does not
-        # commit on the server.
-        self._sync_duckdb = sync_duckdb
+        # Quack: after CONNECT, DuckDB's commit() does not commit on the
+        # server, but the COMMIT statement does. begin() and rollback() work.
+        self._sql_commit = sql_commit
         self.notices = list()
         self._pending_cursor: Optional["weakref.ReferenceType[CursorWrapper]"] = None
         # Arrow reader handed out by a raw to_arrow_reader() call. It can
@@ -588,8 +587,7 @@ class ConnectionWrapper:
 
     def _begin(self) -> None:
         self._buffer_pending_result()
-        if self._sync_duckdb:
-            self.__c.begin()
+        self.__c.begin()
         self._transaction_statements = 0
 
     def commit(self) -> None:
@@ -604,8 +602,14 @@ class ConnectionWrapper:
             except Exception:
                 pass
             raise
+        in_transaction = self._transaction_statements is not None
         self._transaction_statements = None
-        if self._sync_duckdb:
+        if self._sql_commit:
+            # Without an open transaction (AUTOCOMMIT), COMMIT would raise
+            # "no transaction is active"; DuckDB's commit() is a no-op there.
+            if in_transaction:
+                self.__c.execute("COMMIT")
+        else:
             self.__c.commit()
 
     def rollback(self) -> None:
@@ -4396,7 +4400,7 @@ class QuackDialect(PreparedStatementsMixin, Dialect):
         conn = duckdb.connect()
         conn.execute(self._attach_statement(parts))
         conn.execute("CONNECT remote")
-        return ConnectionWrapper(conn, sync_duckdb=False)
+        return ConnectionWrapper(conn, sql_commit=True)
 
     @classmethod
     def get_pool_class(cls, url: SAURL) -> type[pool.Pool]:

@@ -72,3 +72,22 @@ def test_pool_override_still_applies(
     assert type(engine.pool) is NullPool
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM quack_demo.ducks")).scalar() == 3
+
+
+def test_failed_block_rolls_back_on_server(
+    quack_server: str, make_engine: EngineFactory
+) -> None:
+    engine = make_engine(_quack_url(quack_server))
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE quack_demo.swans (id INTEGER)"))
+    try:
+        with pytest.raises(RuntimeError):
+            with engine.begin() as conn:
+                conn.execute(text("INSERT INTO quack_demo.swans VALUES (1)"))
+                raise RuntimeError("boom")
+        with engine.connect() as conn:
+            count = conn.execute(text("SELECT count(*) FROM quack_demo.swans"))
+            assert count.scalar() == 0
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DROP TABLE IF EXISTS quack_demo.swans"))
