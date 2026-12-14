@@ -7,6 +7,7 @@ a caller sees on every supported DuckDB version.
 
 import warnings
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -303,3 +304,109 @@ def test_arrow_result_supports_context_manager(make_engine: EngineFactory) -> No
             assert reader.read_next_batch().num_rows == 100
         assert reader.closed
         assert conn.execute(text("SELECT 9")).scalar() == 9
+
+
+def test_arrow_insert_returns_generated_key_and_server_defaults(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    items = Table(
+        "items",
+        MetaData(),
+        Column("id", Integer, primary_key=True),
+        Column("name", String),
+        Column("revision", Integer, server_default=text("42")),
+    )
+    engine = make_engine(db_path, execution_options={"duckdb_arrow": True})
+    with engine.begin() as conn:
+        items.create(conn)
+        first = conn.execute(items.insert().values(name="one"))
+        assert first.inserted_primary_key == (1,)
+        assert first.arrow.column("id").to_pylist() == [1]
+        second = conn.execute(items.insert().return_defaults(), {"name": "two"})
+        assert second.inserted_primary_key == (2,)
+        assert second.returned_defaults._mapping[items.c.revision] == 42
+        assert second.arrow.to_pylist() == [{"id": 2, "revision": 42}]
+        assert second.arrow.schema.field("revision").type == pa.int32()
+        changed = conn.execute(
+            items.update()
+            .where(items.c.id == 1)
+            .values(revision=items.c.revision + 1)
+            .return_defaults(items.c.revision)
+        )
+        assert changed.rowcount == 1
+        assert changed.returned_defaults == (43,)
+        assert changed.arrow.to_pylist() == [{"revision": 43}]
+    with engine.connect() as conn:
+        assert conn.execute(select(items).order_by(items.c.id)).arrow.to_pylist() == [
+            {"id": 1, "name": "one", "revision": 43},
+            {"id": 2, "name": "two", "revision": 42},
+        ]
+
+
+def test_engine_wide_arrow_supports_single_object_flush(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    class Base(DeclarativeBase):
+        pass
+
+    class Item(Base):
+        __tablename__ = "items"
+        id: Mapped[int] = mapped_column(primary_key=True)
+        name: Mapped[str]
+        revision: Mapped[int] = mapped_column(server_default=text("42"))
+
+    engine = make_engine(db_path, execution_options={"duckdb_arrow": True})
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        item = Item(name="one")
+        session.add(item)
+        session.flush()
+        assert (item.id, item.revision) == (1, 42)
+        session.commit()
+    with Session(engine) as session:
+        assert session.scalars(select(Item.name)).all() == ["one"]
+
+
+@pytest.mark.parametrize("options", [{"stream_results": True}, {"yield_per": 2}])
+def test_arrow_select_does_not_prefetch_rows_for_sqlalchemy_streaming(
+    make_engine: EngineFactory, db_path: Path, options: dict[str, Any]
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        _numbers(conn)
+        numbers = Table("numbers", MetaData(), autoload_with=conn)
+        stmt = select(numbers.c.i).order_by(numbers.c.i).execution_options(**options)
+        with conn.execute(stmt, execution_options={"duckdb_arrow": True}) as result:
+            with result.batches(3) as reader:
+                batches = list(reader)
+                assert [batch.num_rows for batch in batches] == [3, 3, 3, 1]
+                assert pa.Table.from_batches(batches).column(0).to_pylist() == list(
+                    range(10)
+                )
+        assert conn.execute(
+            stmt, execution_options={"duckdb_arrow": True}
+        ).arrow.column(0).to_pylist() == list(range(10))
+        assert conn.execute(stmt).scalars().all() == list(range(10))
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+def test_dml_count_skips_empty_statements_around_a_cte(
+    make_engine: EngineFactory, db_path: Path, arrow: bool
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE numbers (i INTEGER)")
+        result = conn.exec_driver_sql(
+            "; /* tool */ ; WITH src AS (SELECT * FROM range(3)) "
+            "INSERT INTO numbers SELECT * FROM src; /* done */ ; -- end",
+            execution_options={"duckdb_arrow": arrow},
+        )
+        assert result.rowcount == 3
+        if arrow:
+            assert result.arrow.to_pylist() == [{"Count": 3}]
+        else:
+            assert result.all() == [(3,)]
+        assert conn.exec_driver_sql("SELECT i FROM numbers ORDER BY i").all() == [
+            (0,),
+            (1,),
+            (2,),
+        ]

@@ -13,7 +13,7 @@ Build queries with Python, reflect existing tables, and work with analytical dat
 ## What you can do
 
 - **Query DuckDB with SQLAlchemy Core or ORM.** Use in-memory databases or persistent DuckDB files with Python query expressions, models, and sessions.
-- **Connect to MotherDuck.** Configure authentication, database attachment, connection pooling, and read scaling through the same dialect.
+- **Connect to MotherDuck.** Configure authentication, database attachment, [tenant context](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#session-context), connection pooling, and read scaling through the same dialect.
 - **Work with pandas and Apache Arrow.** Read SQL results into DataFrames or Arrow tables and load data with bulk insert and COPY helpers.
 - **Query analytical files.** Compose SQLAlchemy queries over Parquet and CSV table functions, or query across attached databases.
 - **Inspect existing schemas.** Reflect tables, views, columns, and constraints into SQLAlchemy metadata. See the [type support and caveats](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html) for limitations.
@@ -134,6 +134,7 @@ Browse the **[full documentation](https://leonardovida.github.io/duckdb-sqlalche
 | In-memory DuckDB | `duckdb:///:memory:` |
 | Local DuckDB file | `duckdb:///analytics.duckdb` |
 | Absolute file path on Unix/macOS | `duckdb:////absolute/path/to/analytics.duckdb` |
+| [Quack server](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) (DuckDB 2.0+) | `duckdb+quack://:token@host:port/catalog` |
 | MotherDuck workspace | `duckdb:///md:` |
 | Existing MotherDuck database | `duckdb:///md:my_db` |
 
@@ -146,9 +147,9 @@ Use `URL` or `MotherDuckURL` when building connection URLs in Python. See [conne
 | Python | 3.10 to 3.15 |
 | SQLAlchemy | 2.0.0+ on Python below 3.14; 2.0.45+ on Python 3.14+; SQLAlchemy 2.1 requires Python 3.11+ |
 | DuckDB | 1.3.0 to 2.0.x. DuckDB 2.x requires Python 3.11+, and Python 3.15 requires DuckDB 2.x |
-| DuckDB for MotherDuck | The range MotherDuck accepts, currently 1.4.1 to 1.5.6, which the `motherduck` extra selects ([details](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#duckdb-versions)) |
+| DuckDB for MotherDuck | The versions MotherDuck accepts, currently 1.4.1 to 1.5.6 and 2.0.1, which the `motherduck` extra selects ([details](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#duckdb-versions)) |
 
-MotherDuck accepts neither DuckDB 1.3 nor DuckDB 2.x clients. A plain `pip install duckdb-sqlalchemy` on Python 3.11 or newer installs DuckDB 2.x, so install `duckdb-sqlalchemy[motherduck]` for MotherDuck.
+MotherDuck rejects DuckDB 1.3 and DuckDB 2.0.0 clients, and it can lag behind new DuckDB releases. Install `duckdb-sqlalchemy[motherduck]` for MotherDuck so the resolver picks a DuckDB version it accepts.
 
 What is tested:
 
@@ -161,8 +162,8 @@ What is tested:
   - wheel and sdist installations, with optional libraries absent or installed independently
   - SQLAlchemy and DuckDB prereleases (informational)
   - correctness-checked benchmark results
-- **MotherDuck:** real MotherDuck checks run weekly in a separate workflow, which fails when service credentials are not configured.
-- **Local only:** the full `nox -s tests` matrix (DuckDB 1.3.0–2.0.0 against SQLAlchemy 2.0.0, 2.0.58, and 2.1.9).
+- **MotherDuck:** real MotherDuck checks run weekly with DuckDB 1.5.x and 2.0.1 clients in a separate workflow, which fails when service credentials are not configured.
+- **Local only:** the full `nox -s tests` matrix (DuckDB 1.3.0–2.0.1 against SQLAlchemy 2.0.0, 2.0.59, and 2.1.10).
 
 See the [test configuration](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/noxfile.py), [CI runs](https://github.com/leonardovida/duckdb-sqlalchemy/actions), and [known caveats](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html) for the scope of these checks.
 

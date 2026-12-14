@@ -82,6 +82,9 @@ The helper names DuckDB's released columns by default: on DuckDB 2.0 and newer,
 
 ## Quack remote queries
 
+For a whole remote session, including transactions and schema inspection,
+use [`duckdb+quack://`](connection-urls#quack-remotes) on DuckDB 2.0 or newer.
+
 DuckDB 1.5.3 ships Quack as a core extension. Use `quack_query` for stateless
 remote queries and name the returned columns for SQLAlchemy:
 
@@ -144,7 +147,7 @@ from sqlalchemy import select
 from duckdb_sqlalchemy import md_create_guide, md_get_guide, md_list_guides
 
 guides = md_list_guides(topic="revenue", limit=10)
-list_stmt = select(guides.c.id, guides.c.title, guides.c.current_version)
+list_stmt = select(guides.c.id, guides.c.title, guides.c.access, guides.c.current_version)
 
 guide = md_get_guide(id="00000000-0000-0000-0000-000000000000")
 read_stmt = select(guide.c.title, guide.c.content)
@@ -155,6 +158,11 @@ create_stmt = select(created.c.id, created.c.current_version)
 
 The same module exposes `md_update_guide`, `md_update_guide_metadata`,
 `md_set_guide_access`, `md_list_guide_versions`, and `md_delete_guide`.
+For individual user and role permissions, run MotherDuck's
+`GRANT READ ON GUIDE`, `REVOKE READ ON GUIDE` and `SHOW GRANTS ON GUIDE`
+statements with `conn.exec_driver_sql()`. The `access` column gives the
+Guide's access setting.
+
 Guide functions require a MotherDuck client version that exposes them; they are
 available with DuckDB 1.5.5.
 
@@ -291,6 +299,13 @@ columns that the extension for your installed DuckDB version returns:
 | `owner_name` | `md_list_flights`, `md_get_flight`, `md_create_flight`, `md_update_flight` | 1.5.5+ |
 | `line_number`, `reported_at`, `line` | `md_get_flight_logs` (a single `logs` column before 1.5.5) | 1.5.5+ |
 | `instance_type` | `md_list_flight_versions`, `md_get_flight_version` | 1.5.6+ |
+| `started_by_id`, `started_by_name` | `md_list_flight_runs`, `md_get_flight_run`, `md_run_flight` | 2.0.1+ |
+| `metadata` | `md_get_flight_version` | 2.0.1+ |
+
+Updated MotherDuck extensions for DuckDB 1.5.6 can also return run authors
+and version metadata. The 1.5.6 defaults stay compatible with earlier builds.
+To request those fields on an updated client, pass the desired names, for
+example `md_list_flight_runs(flight_id=flight_id, columns=["run_id", "started_by_name"])`.
 
 Pass `columns=` to name the columns yourself, for example when you run a newer
 MotherDuck extension than your DuckDB version implies.
@@ -300,7 +315,11 @@ Mutating Flight functions are available as helpers too:
 and `md_cancel_flight_run`. They only execute when the SQLAlchemy statement is
 run. On DuckDB 1.5.6, `md_create_flight` and `md_update_flight` accept
 `instance_type` (for example `instance_type="F8"`) to size the Flight runner.
-MotherDuck validates the value and your plan. `md_run_flight` accepts a `config` map to override a Flight's config for
+MotherDuck validates the value and your plan. On DuckDB 2.0.1,
+`md_create_flight` and `md_update_flight` also accept a `metadata` map, such as
+`metadata={"chart": "flowchart LR\n  extract --> load"}` for the Flight's
+Mermaid chart, and `md_get_flight_version` returns it in the `metadata` column.
+Metadata keys and values follow the same rules as config maps. `md_run_flight` accepts a `config` map to override a Flight's config for
 that run only; run result helpers expose the effective `config` column. Config
 map keys must be strings, non-empty, and cannot contain `=` or NUL bytes.
 Config values must be strings or `None`, and cannot contain NUL bytes.
@@ -334,7 +353,9 @@ with engine.connect().execution_options(duckdb_arrow=True) as conn:
 
 Notes:
 
-- Arrow results consume the cursor; fetch rows or Arrow, not both.
+- Choose row fetches or Arrow before consuming the cursor. Arrow reads also
+  work with `stream_results` or `yield_per` set on the engine. Pass the size
+  to `result.batches()` to control Arrow batch size.
 - Requires `pyarrow` in your environment.
 - See [Bounded Arrow reads](performance#bounded-arrow-reads) and
   [Arrow results on DuckDB 2.0](performance#arrow-results-on-duckdb-20) for
@@ -415,6 +436,16 @@ with engine.begin() as conn:
 bytes, lists, tuples, dicts and `timedelta` values, because CSV cannot
 represent them faithfully. Use `insert_from_arrow`, `copy_from_parquet` or a
 regular INSERT for BLOB, LIST, STRUCT, MAP and INTERVAL columns.
+
+Keep the same row format throughout the iterable. Use mappings with string
+column names or positional rows such as `[(1,), (2,)]`. A bare string, bytes
+object or `None` is invalid as a row. A `TypeError` identifies the zero-based
+row index when a row has the wrong format.
+
+`header="false"` and `header=False` both omit the header. With a custom
+escape character the writer quotes every field. If `allow_quoted_nulls=False`,
+quoted text matching `nullstr` stays text and Python `None` still loads as SQL
+NULL.
 
 Missing mapping keys become NULL by default, preserving sparse-row behavior.
 Use `strict=True` to require every selected key in every mapping row. A missing

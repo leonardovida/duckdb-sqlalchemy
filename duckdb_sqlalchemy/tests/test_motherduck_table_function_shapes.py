@@ -84,6 +84,19 @@ FLIGHT_RUN = (
     "exit_code",
 )
 TABULAR_LOGS = ("line_number", "reported_at", "line")
+STARTED_BY = ("started_by_id", "started_by_name")
+GUIDE = (
+    "id",
+    "topic",
+    "title",
+    "description",
+    "owner_id",
+    "owner_name",
+    "access",
+    "current_version",
+    "created_at",
+    "updated_at",
+)
 
 OBSERVED_SHAPES: Dict[str, Dict[str, Tuple[str, ...]]] = {
     "1.4.4": {
@@ -161,6 +174,44 @@ OBSERVED_SHAPES: Dict[str, Dict[str, Tuple[str, ...]]] = {
         ),
         "md_list_flight_runs": FLIGHT_RUN,
         "md_run_flight": FLIGHT_RUN,
+        "md_get_flight_logs": TABULAR_LOGS,
+    },
+    "2.0.1": {
+        "md_list_dives": (*DIVE, *DIVE_STATUS, "required_resources"),
+        "md_get_dive": (*DIVE, *DIVE_STATUS, *DIVE_VERSION_DETAIL, "content"),
+        "md_list_dive_versions": DIVE_VERSION,
+        "md_list_guides": GUIDE,
+        "md_get_guide": (
+            *GUIDE,
+            "version",
+            "version_change_comment",
+            "version_external_id",
+            "version_created_at",
+            "references",
+            "content",
+        ),
+        "md_list_guide_versions": (
+            "version",
+            "change_comment",
+            "external_id",
+            "created_at",
+        ),
+        "md_list_flights": (*FLIGHT, "owner_name"),
+        "md_get_flight": (*FLIGHT, "owner_name"),
+        "md_list_flight_versions": (
+            *FLIGHT_VERSION,
+            "max_runtime_sec",
+            "instance_type",
+        ),
+        "md_get_flight_version": (
+            *FLIGHT_VERSION,
+            *SOURCE,
+            "metadata",
+            "max_runtime_sec",
+            "instance_type",
+        ),
+        "md_list_flight_runs": (*FLIGHT_RUN, *STARTED_BY),
+        "md_get_flight_run": (*FLIGHT_RUN, *STARTED_BY),
         "md_get_flight_logs": TABULAR_LOGS,
     },
 }
@@ -250,6 +301,44 @@ def test_prereleases_use_their_release_shape(
     monkeypatch.setattr(olap, "duckdb_version", client_version)
 
     assert tuple(olap.md_list_flight_versions().c.keys()) == expected
+
+
+@pytest.mark.parametrize(
+    ("client_version", "expected"),
+    [
+        ("2.0.0", FLIGHT_RUN),
+        ("2.0.1.dev3", (*FLIGHT_RUN, *STARTED_BY)),
+        ("2.0.1", (*FLIGHT_RUN, *STARTED_BY)),
+    ],
+)
+def test_flight_run_helpers_name_who_started_the_run_from_2_0_1(
+    monkeypatch: pytest.MonkeyPatch,
+    client_version: str,
+    expected: Tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(olap, "duckdb_version", client_version)
+
+    for helper in (
+        olap.md_run_flight,
+        olap.md_get_flight_run,
+        olap.md_list_flight_runs,
+    ):
+        assert tuple(helper().c.keys()) == expected
+
+
+@pytest.mark.parametrize(
+    ("client_version", "has_metadata"), [("2.0.0", False), ("2.0.1", True)]
+)
+def test_only_md_get_flight_version_returns_metadata(
+    monkeypatch: pytest.MonkeyPatch, client_version: str, has_metadata: bool
+) -> None:
+    monkeypatch.setattr(olap, "duckdb_version", client_version)
+
+    assert ("metadata" in olap.md_get_flight_version().c) is has_metadata
+    assert "metadata" not in olap.md_list_flight_versions().c
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        assert "metadata" not in olap.md_get_job_version().c
 
 
 def test_explicit_columns_override_version_defaults(

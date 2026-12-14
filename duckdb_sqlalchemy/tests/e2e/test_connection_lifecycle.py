@@ -183,7 +183,17 @@ def test_raw_commit_keeps_later_writes_in_a_transaction(
 
 
 @pytest.mark.parametrize(
-    "statement", ["COMMIT TRANSACTION", "commit work", "END", "end transaction;"]
+    "statement",
+    [
+        "COMMIT TRANSACTION",
+        "commit work",
+        "END",
+        "end transaction;",
+        "/* tool */ COMMIT",
+        "commit /* trace */ work; -- done",
+        "COMMIT; ;",
+        "; /* nested /* comment */ here */ END;",
+    ],
 )
 def test_raw_commit_forms_keep_later_writes_in_a_transaction(
     db_path: Path, make_engine: EngineFactory, statement: str
@@ -200,7 +210,16 @@ def test_raw_commit_forms_keep_later_writes_in_a_transaction(
 
 
 @pytest.mark.parametrize(
-    "statement", ["ROLLBACK", "rollback work", "ABORT", "abort transaction;"]
+    "statement",
+    [
+        "ROLLBACK",
+        "rollback work",
+        "ABORT",
+        "abort transaction;",
+        "ROLLBACK; -- dashboard",
+        "-- tool\nabort /* trace */ transaction",
+        "rollback; /* end */ ;",
+    ],
 )
 def test_raw_rollback_keeps_later_writes_in_a_transaction(
     db_path: Path, make_engine: EngineFactory, statement: str

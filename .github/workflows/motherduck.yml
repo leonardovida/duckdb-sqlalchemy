@@ -8,6 +8,12 @@ permissions:
 jobs:
   integration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both client lines MotherDuck accepts. Keep this in step with the
+        # motherduck extra in pyproject.toml.
+        duckdb: ["duckdb>=1.4.1,<2", "duckdb==2.0.1"]
     env:
       MOTHERDUCK_TOKEN: ${{ secrets.MOTHERDUCK_TOKEN }}
       MOTHERDUCK_TEST_DATABASE: ${{ vars.MOTHERDUCK_TEST_DATABASE }}
@@ -27,8 +33,9 @@ jobs:
       - name: Install dependencies
         if: env.MOTHERDUCK_TOKEN != ''
         run: |
-          # The motherduck extra selects a DuckDB version MotherDuck accepts.
-          python -m pip install -e ".[dev,motherduck]"
+          # The motherduck extra selects a DuckDB version MotherDuck accepts,
+          # and the matrix picks the 1.x or 2.x client line within it.
+          python -m pip install -e ".[dev,motherduck]" "${{ matrix.duckdb }}"
           if [ -n "$MOTHERDUCK_DUCKDB_VERSION" ]; then
             python -m pip install "duckdb==$MOTHERDUCK_DUCKDB_VERSION"
           fi

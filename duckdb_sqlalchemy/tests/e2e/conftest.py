@@ -1,16 +1,14 @@
 """Fixtures for end-to-end tests: real engines on real files, always disposed."""
 
-import socket
+import secrets
 from pathlib import Path
 from typing import Any, Callable, Generator, List
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import URL, create_engine
 from sqlalchemy.engine import Engine
 
 EngineFactory = Callable[..., Engine]
-
-QUACK_TEST_TOKEN = "my_token"
 
 
 @pytest.fixture
@@ -37,35 +35,30 @@ def make_engine() -> Generator[EngineFactory, None, None]:
 @pytest.fixture(scope="session")
 def quack_server(
     tmp_path_factory: pytest.TempPathFactory,
-) -> Generator[str, None, None]:
-    """Start one Quack server for the test session, plus a demo database file.
-
-    The demo file, ``quack_demo.duckdb``, has one table:
-
-        ducks(id INTEGER, name VARCHAR)
-            1, 'Huey'
-            2, 'Dewey'
-            3, 'Louie'
-
-    The server attaches it as ``quack_demo``, so clients name that database in
-    the URL. Yields the ``quack:host:port`` URI. The token is QUACK_TEST_TOKEN.
-    """
+) -> Generator[URL, None, None]:
+    """Serve a real file alongside a different default catalog on loopback."""
     duckdb = pytest.importorskip("duckdb", minversion="2.0.0")
     db_file = tmp_path_factory.mktemp("quack") / "quack_demo.duckdb"
-    with duckdb.connect(str(db_file)) as setup:
-        setup.execute("CREATE TABLE ducks (id INTEGER, name VARCHAR)")
-        setup.execute(
-            "INSERT INTO ducks VALUES (1, 'Huey'), (2, 'Dewey'), (3, 'Louie')"
-        )
-
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        uri = f"quack:127.0.0.1:{sock.getsockname()[1]}"
-    server = duckdb.connect()
-    try:
+    token = secrets.token_urlsafe(24) + "'@/"
+    with duckdb.connect() as server:
         server.execute("ATTACH ? AS quack_demo", [str(db_file)])
-        server.execute("CALL quack_serve(?, token = ?)", [uri, QUACK_TEST_TOKEN])
-        yield uri
-        server.execute("CALL quack_stop(?)", [uri])
-    finally:
-        server.close()
+        server.execute("CREATE TABLE quack_demo.ducks (id INTEGER, name VARCHAR)")
+        server.execute(
+            "INSERT INTO quack_demo.ducks VALUES (1, 'Huey'), (2, 'Dewey'), (3, 'Louie')"
+        )
+        server.execute('ATTACH \':memory:\' AS "odd"" catalog"')
+        server.execute("CREATE SCHEMA only_a_schema")
+        uri = server.execute(
+            "CALL quack_serve(?, token = ?)", ["quack:127.0.0.1:0", token]
+        ).fetchone()[0]
+        try:
+            yield URL.create(
+                "duckdb+quack",
+                username="",
+                password=token,
+                host="127.0.0.1",
+                port=int(uri.rsplit(":", 1)[1]),
+                database="quack_demo",
+            )
+        finally:
+            server.execute("CALL quack_stop(?)", [uri])

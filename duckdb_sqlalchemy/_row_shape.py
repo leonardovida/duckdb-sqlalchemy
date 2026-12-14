@@ -15,22 +15,37 @@ def infer_mapping_column_keys(rows: Sequence[Any]) -> Optional[list[str]]:
     return [str(key) for key in cast(Mapping[str, Any], rows[0]).keys()]
 
 
-def mapping_row_as_sequence(
-    row: Mapping[str, Any],
+def _mapping_rows(
+    rows: Iterable[Union[Mapping[str, Any], Sequence[Any]]],
     columns: Sequence[str],
-    *,
-    strict: bool = False,
-    row_index: Optional[int] = None,
-) -> Sequence[Any]:
-    values = []
-    for col in columns:
-        if strict and col not in row:
-            location = "mapping row"
-            if row_index is not None:
-                location = f"mapping row {row_index}"
-            raise ValueError(f"{location} is missing key {col!r}")
-        values.append(row.get(col))
-    return values
+    strict: bool,
+) -> Iterable[Sequence[Any]]:
+    for index, row in enumerate(rows):
+        if type(row) is not dict and not isinstance(row, Mapping):
+            raise TypeError(
+                f"copy_from_rows row {index} must be a mapping like the first row"
+            )
+        if strict:
+            for column in columns:
+                if column not in row:
+                    raise ValueError(f"mapping row {index} is missing key {column!r}")
+        yield [row.get(column) for column in columns]
+
+
+def _positional_rows(
+    rows: Iterable[Sequence[Any]],
+) -> Iterable[Sequence[Any]]:
+    for index, row in enumerate(rows):
+        # A mapping here would silently write its keys instead of its values.
+        if type(row) not in (tuple, list) and (
+            isinstance(row, (str, bytes, bytearray, memoryview, Mapping))
+            or not isinstance(row, Iterable)
+        ):
+            raise TypeError(
+                f"copy_from_rows row {index} must be a sequence of values. "
+                "Wrap a single value in a one-element tuple."
+            )
+        yield row
 
 
 def rows_as_sequences(
@@ -40,21 +55,13 @@ def rows_as_sequences(
     *,
     strict: bool = False,
 ) -> Tuple[Iterable[Sequence[Any]], Optional[Sequence[str]]]:
+    all_rows = chain((first,), rows)
     if isinstance(first, Mapping):
         if columns is None:
-            columns = [str(col) for col in cast(Mapping[str, Any], first).keys()]
-
-        first_row = mapping_row_as_sequence(
-            cast(Mapping[str, Any], first), columns, strict=strict, row_index=0
-        )
-        remaining_rows = (
-            mapping_row_as_sequence(
-                cast(Mapping[str, Any], row), columns, strict=strict, row_index=index
-            )
-            for index, row in enumerate(rows, start=1)
-        )
-        return chain((first_row,), remaining_rows), columns
-
-    first_row = cast(Sequence[Any], first)
-    remaining_rows = (cast(Sequence[Any], row) for row in rows)
-    return chain((first_row,), remaining_rows), columns
+            columns = list(first)
+            if not all(isinstance(key, str) for key in columns):
+                raise TypeError(
+                    "copy_from_rows requires string column names in mapping row 0"
+                )
+        return _mapping_rows(all_rows, columns, strict), columns
+    return _positional_rows(cast(Iterable[Sequence[Any]], all_rows)), columns

@@ -571,6 +571,16 @@ class TimestampNs(sqltypes.TIMESTAMP):
     cache_ok = True
 
 
+class TimestampTzNs(sqltypes.TIMESTAMP):
+    """DuckDB TIMESTAMPTZ_NS (DuckDB 2.0+). Python datetimes hold microseconds
+    at most."""
+
+    cache_ok = True
+
+    def __init__(self) -> None:
+        super().__init__(timezone=True)
+
+
 class TimeNs(sqltypes.TIME):
     """DuckDB TIME_NS. Python times hold microseconds at most."""
 
@@ -615,6 +625,7 @@ ISCHEMA_NAMES: Dict[str, Any] = {
     "timestamp_s": sqltypes.TIMESTAMP,
     "timestamp_ms": sqltypes.TIMESTAMP,
     "timestamp_ns": TimestampNs,
+    "timestamptz_ns": TimestampTzNs,
     "time_ns": TimeNs,
     "enum": sqltypes.Enum,
     "bool": sqltypes.BOOLEAN,
@@ -654,6 +665,13 @@ def visit_timestamp_ns(
     instance: TimestampNs, compiler: PGTypeCompiler, **kw: Any
 ) -> str:
     return "TIMESTAMP_NS"
+
+
+@compiles(TimestampTzNs, "duckdb")  # type: ignore[misc]
+def visit_timestamptz_ns(
+    instance: TimestampTzNs, compiler: PGTypeCompiler, **kw: Any
+) -> str:
+    return "TIMESTAMPTZ_NS"
 
 
 @compiles(TimeNs, "duckdb")  # type: ignore[misc]

@@ -8,6 +8,114 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Added `duckdb+quack://` for proxied DuckDB 2.0 sessions with remote catalog selection, transactions, reflection and typed parameters. Each checkout gets a fresh session by default. See [Quack connections and limitations](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes). [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+
+## [2.0.1.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.1...v2.0.1.2) (2026-12-13)
+
+### Highlights
+
+- A single-object ORM flush now works with `duckdb_arrow=True` on the engine. SQLAlchemy receives the generated key and server defaults alongside the Arrow result. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Local benchmarks against 2.0.1.1 measured 54% less time to copy 100,000 rows, 16% less time for 10,000 inserts with Arrow `RETURNING`, and 13% less time for startup. These are medians from nine fresh processes per version on macOS with DuckDB 2.0.1. Remote throughput was not measured. [Benchmark details](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Bug Fixes
+
+- Core SELECTs support Arrow tables and batches with `stream_results` or `yield_per` enabled. SQLAlchemy no longer consumes the first row before the Arrow read. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Text INSERT, UPDATE, DELETE and MERGE statements report affected row counts even with surrounding comments and empty statements, including writes that start with a CTE. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Bulk inserts preserve Unicode and backslashes when strings and binary values share a column, LIST item or STRUCT field. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- `copy_from_rows()` keeps headers out of the data when `header="false"`, preserves nulls with custom CSV quoting and delimiters, and retains embedded line breaks on Python 3.10. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Repeated hours at the end of daylight saving time retain both instants when copying aware datetimes into `TIMESTAMPTZ_NS` or into `TIMESTAMPTZ` with Arrow enabled. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Maintenance
+
+- Default connections skip redundant database probes. The dialect reuses cursor metadata, avoids rescanning generated Arrow inserts and skips row ordering work when SQLAlchemy needs no sorting. Common CSV scalar values bypass unnecessary conversion checks. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Tooling and Release
+
+- The benchmark runner adds `copy_rows` and `arrow_returning` cases. Use `--no-tracemalloc` to measure elapsed time without Python allocation tracing. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Compatibility
+
+- `copy_from_rows()` raises `TypeError` with a zero-based row index for mixed positional and mapping rows, bare strings or binary rows, `None` rows and non-string inferred column names. Use one row format per call and wrap single values in one-element tuples. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- Batches mixing text and binary values in one field use ordinary inserts and may take longer. Review older imports for escaped text, extra header rows, literal null markers or shifted timestamps. Existing data is unchanged. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+
+### Verification
+
+- All 27 focused regression cases passed, including 24 that failed on 2.0.1.1. Read-only MotherDuck tests passed on DuckDB 1.5.6 and 2.0.1. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)
+- The [test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/49038021297) passed on Python 3.10 through 3.15, including SQLAlchemy's dialect suite and installed distribution checks. [Lint and type checks](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/49038021313) passed.
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.1...v2.0.1.2
+
+## [2.0.1.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1) (2026-12-11)
+
+### Highlights
+
+- MotherDuck engines can now pass tenant context to secure views when they connect. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- Online Alembic migrations stop before a table rebuild would silently remove triggers. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Features
+
+- Pass a string mapping such as `session_context={"tenant": "acme"}` to `create_motherduck_engine()`, or use `session_context.tenant=acme` in the URL. The engine helpers keep context out of their URL labels. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- Inspect triggers on DuckDB 2.0 and newer with `inspect(conn).get_triggers("orders")`. Each result includes the trigger name, timing, event and SQL definition. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Bug Fixes
+
+- Creating an autoincrement key with `schema_translate_map` works again on SQLAlchemy 2.0.59 and 2.1.10. Inserts without `RETURNING` also handle long sequence names and apostrophes in schema names. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245) ([issue #244](https://github.com/leonardovida/duckdb-sqlalchemy/issues/244))
+- Writes after a standalone `COMMIT`, `END`, `ROLLBACK` or `ABORT` with SQL comments or extra separators now stay in the next transaction. Previously those writes could survive a rollback. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Maintenance
+
+- Index and foreign key reflection reuse column names from the same Inspector. The schema benchmark with 50 parent and child pairs now runs six queries instead of eight. Call `clear_cache()` after schema changes. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Tooling and Release
+
+- The local test matrix and lockfile now cover SQLAlchemy 2.0.59 and 2.1.10. Runtime dependency requirements are unchanged. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Compatibility
+
+- Session context needs DuckDB 1.5.6 or newer and an up-to-date MotherDuck extension. Use one engine per context. Rotating paths with different contexts raise `ValueError`. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+- On DuckDB 2.x, a batch rebuild of a table with triggers raises `CommandError`. Explicitly drop and recreate the triggers around the batch. Offline migrations cannot check the trigger catalog. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+### Verification
+
+- The [test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/48889267625) passed across Python 3.10 through 3.15, including SQLAlchemy's dialect suite and installed distribution checks. [Lint and type checks](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/48889267689) passed.
+- Read-only MotherDuck tests passed on DuckDB 1.5.6 and 2.0.1, including two simultaneous connections with different contexts. Trigger migrations were tested on local DuckDB files. [#245](https://github.com/leonardovida/duckdb-sqlalchemy/pull/245)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1...v2.0.1.1
+
+## [2.0.1](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.2...v2.0.1) (2026-12-04)
+
+### Highlights
+
+- DuckDB 2.0.1 is tested and supported. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- MotherDuck accepts DuckDB 2.0.1 clients, and `duckdb-sqlalchemy[motherduck]` now installs DuckDB 2.0.1 on Python 3.11 and newer, including Python 3.15. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- The new `TimestampTzNs` type keeps the nanosecond precision of DuckDB 2.0 `TIMESTAMPTZ_NS` columns through reflection, table creation and Alembic. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
+### Upgrading from 2.0.0.2
+
+The version follows the DuckDB release it supports. Constraints such as `duckdb-sqlalchemy>=2.0.0,<3` or `duckdb-sqlalchemy~=2.0.0` select this release, and four-part constraints such as `duckdb-sqlalchemy~=2.0.0.2` do not. The base dependency on `duckdb>=1.3.0,<3` is unchanged.
+
+1. Upgrade with `pip install -U duckdb-sqlalchemy` or update the lock file.
+2. MotherDuck users on Python 3.11 or newer who upgrade `duckdb-sqlalchemy[motherduck]` move from DuckDB 1.5.x to DuckDB 2.0.1. Pin `duckdb<2` next to the extra to stay on DuckDB 1.x. Do not install DuckDB 2.0.0, which MotherDuck rejects.
+3. Review the [Compatibility](#compatibility) section when an application reflects `TIMESTAMPTZ_NS` columns or reads MotherDuck Flight run rows by position.
+
+### Features
+
+- **DuckDB 2.0.1**: DuckDB 2.0.1 joins the tested matrix on Python 3.11 to 3.15 with SQLAlchemy 2.0 and 2.1, including SQLAlchemy's own dialect test suite. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **MotherDuck on DuckDB 2.0.1**: The `motherduck` extra requires `duckdb>=1.4.1,!=2.0.0,<2.0.2`, the versions MotherDuck accepts. Python 3.10 keeps DuckDB 1.5.x. The weekly MotherDuck workflow runs both the 1.5.x and 2.0.1 client lines. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **`TimestampTzNs` type**: `duckdb_sqlalchemy.datatypes.TimestampTzNs` maps `TIMESTAMPTZ_NS`. Previously a reflected `TIMESTAMPTZ_NS` column became `TIMESTAMP(timezone=True)`, and re-creating the table dropped the nanoseconds. Alembic autogenerate renders the new type and adds the `duckdb_sqlalchemy.datatypes` import. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **Flight metadata and run authors**: On DuckDB 2.0.1, `md_get_flight_version()` returns the Flight's `metadata` map, and `md_list_flight_runs()`, `md_get_flight_run()` and `md_run_flight()` return `started_by_id` and `started_by_name`. `md_create_flight()` and `md_update_flight()` check a `metadata` map, such as `metadata={"chart": "flowchart LR"}`, with the same rules as `config`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
+### Compatibility
+
+- **Reflected `TIMESTAMPTZ_NS` type**: `TIMESTAMPTZ_NS` columns reflect as `TimestampTzNs`, a subclass of `TIMESTAMP` with `timezone=True`. Alembic autogenerate with `compare_type` now reports a type change for a `TIMESTAMPTZ_NS` column declared as `DateTime(timezone=True)`, as it already does for `TIMESTAMP_NS`. Declare such columns as `TimestampTzNs`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+- **New Flight result columns**: The Flight run helpers and `md_get_flight_version()` return more columns on DuckDB 2.0.1. Code that unpacks these rows by position should select columns by name or pass `columns=`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
+### Documentation
+
+- The MotherDuck guide lists the DuckDB 2.0 limits on MotherDuck, which does not support triggers or nested schemas yet, and explains that DuckDB 1.x clients see `TIMESTAMPTZ_NS` columns in MotherDuck views, types and macros as `UNKNOWN`. [#242](https://github.com/leonardovida/duckdb-sqlalchemy/pull/242)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.2...v2.0.1
+
 ## [2.0.0.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.0.1...v2.0.0.2) (2026-11-25)
 
 ### Highlights

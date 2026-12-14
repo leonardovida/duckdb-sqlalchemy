@@ -17,24 +17,50 @@ engine = create_engine("duckdb:///md:my_db")
 ## DuckDB versions
 
 MotherDuck accepts a range of DuckDB client versions and rejects connections
-from versions outside it. In November 2026 the range is DuckDB 1.4.1 to 1.5.6
-in every region, and us-east-1 also accepts 1.4.0. DuckDB 1.3 is past its end
-of life on MotherDuck, and MotherDuck rejects connections from DuckDB 1.3
-clients with an error that asks them to upgrade. MotherDuck does not accept
-DuckDB 2.x clients yet and rejects them with an error that asks them to
-downgrade.
+from versions outside it. In December 2026 MotherDuck accepts DuckDB 1.4.1 to
+1.5.6 and DuckDB 2.0.1 in every region, and us-east-1 also accepts 1.4.0.
+MotherDuck rejects DuckDB 2.0.0 clients, and it rejects DuckDB 1.3 clients,
+which are past their end of life, with an error that asks them to upgrade.
 
-duckdb-sqlalchemy supports DuckDB 1.3 and DuckDB 2.x for local databases, and a
-plain `pip install duckdb-sqlalchemy` on Python 3.11 or newer installs DuckDB
-2.x. For MotherDuck, install the `motherduck` extra, which selects a DuckDB
-version in the supported range:
+duckdb-sqlalchemy supports DuckDB 1.3 and every DuckDB 2.0 release for local
+databases, and a plain `pip install duckdb-sqlalchemy` installs the newest
+DuckDB release for your Python version, which MotherDuck may not accept yet.
+For MotherDuck, install the `motherduck` extra, which selects a DuckDB version
+that MotherDuck accepts:
 
 ```bash
 pip install -U "duckdb-sqlalchemy[motherduck]"
 ```
 
-The extra requires `duckdb>=1.4.1,<2`. DuckDB 1.x has no wheels for Python
-3.15, so use Python 3.14 or older with MotherDuck.
+The extra requires `duckdb>=1.4.1,!=2.0.0,<2.0.2`, so it installs DuckDB 2.0.1
+on Python 3.11 and newer and DuckDB 1.5.x on Python 3.10. Python 3.15 works
+with MotherDuck through DuckDB 2.0.1. MotherDuck recommends DuckDB 2.0.1
+clients for the newest features and optimizations. To keep a DuckDB 1.x client,
+pin `duckdb<2` next to the extra.
+
+### DuckDB 2.0 clients on MotherDuck
+
+When you connect to MotherDuck with DuckDB 2.0.1:
+
+- With the [December 10 storage upgrade](https://motherduck.com/docs/about-motherduck/release-notes/),
+  MotherDuck supports [triggers](types-and-caveats#triggers), shredded
+  `VARIANT` storage, and data-modifying CTEs and `NEAREST BY` joins in views
+  and macros. Existing data keeps its previous format until rewritten.
+  DuckLake catalogs now use the 1.1 specification. These are service changes
+  and require no new dialect settings.
+- Use a current MotherDuck extension when writing to tables with triggers.
+  Older clients can fail on writes that would fire them. MotherDuck still
+  does not support nested schemas or the Quack protocol.
+- A view that you create or re-create with a DuckDB 2.0.1 client and that
+  references objects in its own database keeps working when the database is
+  attached under a different name.
+- DuckDB 1.x clients cannot read the `TIMESTAMPTZ_NS` type. MotherDuck sends
+  views, types and macros that use it to those clients as `UNKNOWN`, which
+  SQLAlchemy reflects as `NullType` with a warning. Use a DuckDB 2.0.1 client,
+  or cast the column to `TIMESTAMPTZ` in the view, when 1.x clients read it.
+- `md_list_flight_runs()`, `md_get_flight_run()` and `md_run_flight()` add
+  `started_by_id` and `started_by_name` columns, and `md_get_flight_version()`
+  adds a `metadata` map. See [MotherDuck Flights](olap#motherduck-flights).
 
 MotherDuck publishes end-of-support dates in its
 [version lifecycle schedule](https://motherduck.com/docs/troubleshooting/version-lifecycle-schedules/)
@@ -53,6 +79,7 @@ pattern by who reads and who writes:
 | Several processes writing the same database | Read-write | One engine per process, retry the transaction on write conflicts | [`motherduck_concurrent_writers.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_concurrent_writers.py) |
 | Dashboards with many concurrent users | Read scaling | One engine per user with a stable `session_name` | [`motherduck_read_scaling.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_read_scaling.py) |
 | A backend serving anonymous reads | Read scaling | One engine whose pool rotates across session names | [`motherduck_read_scaling.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_read_scaling.py) |
+| Row filtering in a shared secure view | One service account | One engine per context | [Session context](#session-context) |
 | Customer-facing analytics with isolated tenants | One service account per tenant | One cached engine per tenant token | [Tenants](#one-duckling-per-tenant) |
 | Data apps in MotherDuck | Read-write | Deploy Dives with the `md_*_dive` helpers | [`motherduck_dive.py`](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/motherduck_dive.py) |
 
@@ -113,6 +140,7 @@ Parameters that are treated as part of the database string:
 - `user`
 - `host`, `region_host`, `port`, `tls`, `grpc_local_subchannel_pool`
 - `session_name` (read-scaling affinity)
+- `session_context` or `session_context.<key>` ([secure views](#session-context))
 - `attach_mode` (`workspace` or `single`. `single` attaches only the named
   database and starts faster, but needs a database name: `md:?attach_mode=single`
   fails to connect)
@@ -193,8 +221,8 @@ The timeout covers the token exchange and the initial attach. It is a soft
 bound, so a connection can still succeed shortly after the deadline. When it
 expires, connecting raises `sqlalchemy.exc.ProgrammingError` wrapping a DuckDB
 `InvalidInputException` whose message says `Timed out connecting to
-MotherDuck`. The setting needs a MotherDuck extension that supports it (the one
-for DuckDB 1.5.6 does), and older extensions ignore it. The
+MotherDuck`. The setting needs a MotherDuck extension that supports it (the ones
+for DuckDB 1.5.6 and 2.0.1 do), and older extensions ignore it. The
 `MOTHERDUCK_CONNECTION_TIMEOUT` environment variable sets the same timeout
 without changing the URL.
 
@@ -340,6 +368,41 @@ database, or its own service account and therefore its own Duckling, rather
 than adding more writer processes. The opt-in transient retry below does not
 retry write conflicts, because only the application knows whether the
 transaction can run again.
+
+## Session context
+
+A [secure view](https://motherduck.com/docs/key-tasks/sharing-data/session-context/)
+can filter rows with `WHERE tenant_id = session_context('tenant')`. On a
+trusted backend, derive the tenant from the authenticated user and pass it
+when creating the engine. Use DuckDB 1.5.6 or newer with an up-to-date
+MotherDuck extension.
+
+```python
+from sqlalchemy import text
+from duckdb_sqlalchemy import create_motherduck_engine
+
+engine = create_motherduck_engine(
+    database="md:analytics",
+    session_context={"tenant": "acme", "region": "eu"},
+)
+try:
+    with engine.connect() as conn:
+        assert conn.scalar(text("SELECT session_context('tenant')")) == "acme"
+finally:
+    engine.dispose()
+```
+
+Use a mapping of strings, a JSON object string, or dotted URL keys such as
+`duckdb:///md:analytics?session_context.tenant=acme`. Use one form at a time.
+Keys are case-insensitive. Connection string values cannot contain `&` or
+`#`. The engine helper omits context from `engine.url`. A URL you construct
+directly still contains its query parameters.
+
+The context belongs to a DuckDB instance and stays fixed when connections
+return to a pool. Keep a separate engine per context. Rotating paths in a
+single pool must have the same context. A token's context overrides matching
+connection keys. If end users connect directly, enforce their tenant on the
+short-lived token because they control their connection parameters.
 
 ## One Duckling per tenant
 

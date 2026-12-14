@@ -8,6 +8,10 @@ boundaries:
 - `duckdb_sqlalchemy/__init__.py` contains the dialect, the DBAPI shim, the
   connection and cursor wrappers (shared-result buffering, DML rowcount), the
   statement and DDL compilers, the execution context, and reflection.
+- `duckdb_sqlalchemy/_quack.py` validates the Quack URL, attaches the server
+  and establishes the proxy before the first transaction. `_prepared.py`
+  adapts parameter binding for clients that cannot forward it natively.
+  Keep the original statement in the cursor for row counts and retries.
 - `duckdb_sqlalchemy/motherduck.py` handles MotherDuck URL shaping, engine
   construction, token detection, and path-vs-config query partitioning.
 - `duckdb_sqlalchemy/url.py` builds plain DuckDB URLs (`URL`, deprecated
@@ -50,8 +54,9 @@ boundaries:
 - On DuckDB 2.0 a statement executed with `duckdb_arrow=True` runs as a
   relation, because Arrow output from a DB-API result is copied. DuckDB runs a
   read-only relation again on every read, so read it exactly once and drop it.
-- The pages of a multi-row `INSERT ... RETURNING` with `duckdb_arrow=True` run
-  as relations on every DuckDB version. DuckDB runs a writing statement once,
+- With `duckdb_arrow=True`, implicit `RETURNING` for generated defaults and
+  pages of a multi-row `INSERT ... RETURNING` run as relations on every DuckDB
+  version. DuckDB runs a writing statement once,
   when the relation is created, so its rows and its Arrow table are both read
   from it, and the Arrow result keeps DuckDB's column types.
 - Filter reflection object scope/kind before name resolution; never combine
@@ -59,7 +64,9 @@ boundaries:
 - Preserve exact values before selecting a bulk data path; decline lossy inference.
 - Resolve the relations of a reflection call through `_duckdb_relation_rows`,
   which keeps them in the Inspector's `info_cache`. Treat the cached rows as
-  read-only, and never cache a name that did not resolve.
+  read-only, and never cache a name that did not resolve. The same Inspector
+  retains table and column spellings by catalog, schema and lowercased table
+  name so index and foreign-key reflection can reuse the column scan.
 - Validate or quote identifiers before rendering SQL fragments.
 - Preserve compatibility with the supported SQLAlchemy 2.0 and 2.1 lines
   without breaking the DuckDB releases tested in `noxfile.py`.

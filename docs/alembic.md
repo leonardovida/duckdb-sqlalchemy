@@ -66,7 +66,7 @@ autogenerate again right after `upgrade head` produces an empty migration.
 DuckDB:
 
 - `FixedArray`, `Struct`, `Map`, `Union`, DuckDB scalar types (`UInt8`–`UInt64`,
-  `HugeInteger`, `VarInt`, `TimestampNs`, `TimeNs`, `Variant`, `Geometry`), and
+  `HugeInteger`, `VarInt`, `TimestampNs`, `TimestampTzNs`, `TimeNs`, `Variant`, `Geometry`), and
   `ARRAY` columns containing them render using `duckdb_sqlalchemy.datatypes` in
   the migration, and the file adds `import duckdb_sqlalchemy.datatypes`.
 - With `compare_type=True` (Alembic's default), a nested type whose fields
@@ -105,6 +105,16 @@ DuckDB:
   statement.
 - Batch recreation leaves generated (`Computed`) columns out of the copy of
   the rows. DuckDB computes them in the new table.
+
+### Tables with triggers
+
+On DuckDB 2.0 and newer, online batch recreation stops with a
+`CommandError` listing the triggers that would be lost. This includes
+automatic recreation for indexed tables. Review the definitions with
+[`inspect(conn).get_triggers("items")`](types-and-caveats#triggers), drop
+the triggers explicitly in the migration, then recreate them after the
+batch using the new column names. Ordinary in-place changes can proceed.
+Offline scripts and DuckDB 1.x clients cannot check the trigger catalog.
 
 ## Adding constraints to existing tables
 

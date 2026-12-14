@@ -251,11 +251,20 @@ def _flight_version_columns(*, include_source: bool) -> Tuple[str, ...]:
     columns = _FLIGHT_VERSION_BASE_COLUMNS
     if include_source or not _client_at_least("1.5.5"):
         columns += _FLIGHT_SOURCE_COLUMNS
+    # Only md_get_flight_version returns the Flight's metadata map.
+    if include_source and _client_at_least("2.0.1"):
+        columns += ("metadata",)
     if _client_at_least("1.5.4"):
         columns += ("max_runtime_sec",)
     if _client_at_least("1.5.6"):
         columns += ("instance_type",)
     return columns
+
+
+def _flight_run_columns() -> Tuple[str, ...]:
+    if _client_at_least("2.0.1"):
+        return (*MOTHERDUCK_FLIGHT_RUN_COLUMNS, "started_by_id", "started_by_name")
+    return MOTHERDUCK_FLIGHT_RUN_COLUMNS
 
 
 def _job_version_columns(*, include_source: bool) -> Tuple[str, ...]:
@@ -468,23 +477,34 @@ def _motherduck_metadata_function(
 
 
 def _validate_flight_config(kwargs: Mapping[str, Any]) -> None:
-    config = kwargs.get("config")
-    if not isinstance(config, Mapping):
+    _validate_flight_string_map(kwargs.get("config"), "config")
+
+
+def _validate_flight_metadata(kwargs: Mapping[str, Any]) -> None:
+    _validate_flight_string_map(kwargs.get("metadata"), "metadata")
+
+
+def _validate_flight_string_map(value_map: Any, label: str) -> None:
+    if not isinstance(value_map, Mapping):
         return
-    for key, value in config.items():
+    for key, value in value_map.items():
         if not isinstance(key, str):
-            raise ValueError("MotherDuck Flight config keys must be strings")
+            raise ValueError(f"MotherDuck Flight {label} keys must be strings")
         if key == "":
-            raise ValueError("MotherDuck Flight config keys must not be empty")
+            raise ValueError(f"MotherDuck Flight {label} keys must not be empty")
         if "=" in key:
-            raise ValueError('MotherDuck Flight config keys must not contain "="')
+            raise ValueError(f'MotherDuck Flight {label} keys must not contain "="')
         if "\0" in key:
-            raise ValueError("MotherDuck Flight config keys must not contain NUL bytes")
+            raise ValueError(
+                f"MotherDuck Flight {label} keys must not contain NUL bytes"
+            )
         if value is not None and not isinstance(value, str):
-            raise ValueError("MotherDuck Flight config values must be strings or None")
+            raise ValueError(
+                f"MotherDuck Flight {label} values must be strings or None"
+            )
         if isinstance(value, str) and "\0" in value:
             raise ValueError(
-                "MotherDuck Flight config values must not contain NUL bytes"
+                f"MotherDuck Flight {label} values must not contain NUL bytes"
             )
 
 
@@ -702,6 +722,7 @@ def md_delete_guide(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -
 
 def md_create_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
     _validate_flight_config(kwargs)
+    _validate_flight_metadata(kwargs)
     return _motherduck_metadata_function(
         "md_create_flight",
         _flight_summary_columns(),
@@ -735,6 +756,7 @@ def md_get_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> 
 
 def md_update_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
     _validate_flight_config(kwargs)
+    _validate_flight_metadata(kwargs)
     return _motherduck_metadata_function(
         "md_update_flight",
         _flight_summary_columns(),
@@ -756,7 +778,7 @@ def md_run_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> 
     _validate_flight_config(kwargs)
     return _motherduck_metadata_function(
         "md_run_flight",
-        MOTHERDUCK_FLIGHT_RUN_COLUMNS,
+        _flight_run_columns(),
         columns=columns,
         **kwargs,
     )
@@ -776,7 +798,7 @@ def md_cancel_flight_run(
 def md_get_flight_run(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
     return _motherduck_metadata_function(
         "md_get_flight_run",
-        MOTHERDUCK_FLIGHT_RUN_COLUMNS,
+        _flight_run_columns(),
         columns=columns,
         **kwargs,
     )
@@ -787,7 +809,7 @@ def md_list_flight_runs(
 ) -> Any:
     return _motherduck_metadata_function(
         "md_list_flight_runs",
-        MOTHERDUCK_FLIGHT_RUN_COLUMNS,
+        _flight_run_columns(),
         columns=columns,
         **kwargs,
     )

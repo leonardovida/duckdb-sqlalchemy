@@ -105,6 +105,7 @@ engine = create_engine(
   database or a file when several threads share data, for example in a web
   application or a thread pool.
 - Local file paths also use `QueuePool` so ORM and `Session` workloads can reuse a live DuckDB connection.
+- [Quack](connection-urls#quack-remotes) uses `NullPool` by default so each checkout gets its own remote session.
 - MotherDuck defaults to `NullPool` to avoid keeping cloud sessions open unless you opt into pooling.
 
 Override with `poolclass` if you need a different pooling strategy:

@@ -1,11 +1,16 @@
 """Reflected tables recreate the same schema and hold the same data."""
 
+from datetime import datetime, timezone
 from pathlib import Path
 
+import duckdb
 import pytest
-from sqlalchemy import MetaData, Table, event, inspect, select, text
+from packaging.version import Version
+from sqlalchemy import Column, Integer, MetaData, Table, event, inspect, select, text
 from sqlalchemy.engine.reflection import ObjectScope
 from sqlalchemy.exc import NoSuchTableError
+
+from duckdb_sqlalchemy.datatypes import TimestampTzNs
 
 from .conftest import EngineFactory
 
@@ -99,6 +104,54 @@ def test_reflect_clone_and_copy_every_supported_type(
         else:
             assert strip(clone_value) == strip(source_value)
     assert [i["column_names"] for i in inspector.get_indexes("clone")] == [["day"]]
+
+
+@pytest.mark.skipif(
+    Version(duckdb.__version__) < Version("2.0.0.dev0"),
+    reason="TIMESTAMPTZ_NS arrived in DuckDB 2.0",
+)
+def test_timestamptz_ns_reflects_and_recreates_with_nanoseconds(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    engine = make_engine(db_path)
+    metadata = MetaData()
+    events = Table(
+        "events",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("happened_at", TimestampTzNs),
+    )
+    metadata.create_all(engine)
+    moment = datetime(2026, 12, 4, 10, 30, 15, 123456, tzinfo=timezone.utc)
+    with engine.begin() as conn:
+        conn.execute(events.insert(), [{"id": 1, "happened_at": moment}])
+        conn.exec_driver_sql(
+            "INSERT INTO events VALUES "
+            "(2, '2026-12-04 10:30:15.123456789+00'::TIMESTAMPTZ_NS)"
+        )
+        assert (
+            conn.execute(
+                select(events.c.happened_at).where(events.c.id == 1)
+            ).scalar_one()
+            == moment
+        )
+
+    reflected = MetaData()
+    source = Table("events", reflected, autoload_with=engine)
+    assert isinstance(source.c.happened_at.type, TimestampTzNs)
+    assert source.c.happened_at.type.timezone is True
+    clone = source.to_metadata(reflected, name="events_clone")
+    clone.create(engine)
+    with engine.begin() as conn:
+        conn.execute(clone.insert().from_select(["id", "happened_at"], source.select()))
+        assert _signature(conn, "events_clone") == _signature(conn, "events")
+        # The clone keeps the nanoseconds a TIMESTAMPTZ column would drop.
+        assert (
+            conn.exec_driver_sql(
+                "SELECT epoch_ns(happened_at) % 1000 FROM events_clone WHERE id = 2"
+            ).scalar_one()
+            == 789
+        )
 
 
 @pytest.mark.parametrize(
@@ -260,6 +313,7 @@ def test_reflecting_a_schema_resolves_its_relations_once(
     # One listing of the schema's tables, and one lookup of the tables to reflect.
     assert len(relation_lookups) <= 2
     assert len(name_resolutions) <= 2
+    assert sum("duckdb_columns()" in s for s in statements) == 1
 
 
 def test_reflecting_a_table_reads_its_constraints_once(
@@ -343,3 +397,41 @@ def test_a_table_created_after_a_failed_lookup_reflects_on_the_same_inspector(
             constraint["column_names"]
             for constraint in inspector.get_unique_constraints("late")
         ] == [["n"]]
+
+
+def test_column_spellings_follow_catalog_and_schema_and_clear_with_inspector(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE SCHEMA other")
+        inspector = inspect(conn)
+        for namespace, parent, key, value in (
+            ("main", "Parent", "ID", "Label"),
+            ("other", "PARENT", "Id", "LABEL"),
+        ):
+            conn.exec_driver_sql(
+                f"CREATE TABLE {namespace}.{parent} ({key} INT PRIMARY KEY)"
+            )
+            conn.exec_driver_sql(
+                f"CREATE TABLE {namespace}.child (pid INT REFERENCES {namespace}.parent(id), {value} INT)"
+            )
+            conn.exec_driver_sql(f"CREATE INDEX ix ON {namespace}.child(label)")
+            requested = ["parent", "CHILD"]
+            columns = inspector.get_multi_columns(
+                schema=namespace, filter_names=requested
+            )
+            assert columns[(namespace, "parent")][0]["name"] == key
+            (fk,) = inspector.get_foreign_keys("child", schema=namespace)
+            assert fk["referred_table"] == parent
+            assert fk["referred_columns"] == [key]
+            assert inspector.get_indexes("child", schema=namespace)[0][
+                "column_names"
+            ] == [value]
+
+        conn.exec_driver_sql("DROP TABLE main.child")
+        conn.exec_driver_sql("CREATE TABLE main.child (lAbel INT)")
+        conn.exec_driver_sql("CREATE INDEX ix2 ON main.child(label)")
+        inspector.clear_cache()
+        assert inspector.get_indexes("child", schema="main")[0]["column_names"] == [
+            "lAbel"
+        ]

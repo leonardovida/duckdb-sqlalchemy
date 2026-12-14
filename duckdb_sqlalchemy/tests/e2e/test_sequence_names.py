@@ -356,3 +356,47 @@ def test_orm_mapped_column_names_its_sequence(
         assert session.scalars(select(Widget.id).order_by(Widget.id)).all() == [1, 2]
     with engine.connect() as conn:
         assert _sequences(conn) == [("main", "seq_widget")]
+
+
+@pytest.mark.parametrize("returning", [True, False])
+def test_translated_sequence_defaults_escape_physical_schema_names(
+    make_engine: EngineFactory, db_path: Path, returning: bool
+) -> None:
+    table = Table(
+        "events",
+        MetaData(),
+        Column("id", Integer, primary_key=True),
+        Column("payload", String),
+        schema="tenant",
+        implicit_returning=returning,
+    )
+    with make_engine(db_path).begin() as conn:
+        for schema in ("team's data", "elsewhere"):
+            conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+            translated = conn.execution_options(schema_translate_map={"tenant": schema})
+            table.create(translated)
+            assert _sequences(conn) == [(schema, "events_id_seq")]
+            assert translated.execute(
+                table.insert().values(payload=schema)
+            ).inserted_primary_key == (1,)
+            assert translated.execute(select(table)).all() == [(1, schema)]
+            table.drop(translated)
+            assert _sequences(conn) == []
+
+
+def test_long_implicit_sequence_name_is_not_truncated_without_returning(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    name = "events_" + "x" * 53
+    table = Table(
+        name,
+        MetaData(),
+        Column("id", Integer, primary_key=True),
+        Column("payload", String),
+        implicit_returning=False,
+    )
+    with make_engine(db_path).begin() as conn:
+        table.create(conn)
+        result = conn.execute(table.insert().values(payload="first"))
+        assert result.inserted_primary_key == (1,)
+        assert conn.execute(select(table)).all() == [(1, "first")]

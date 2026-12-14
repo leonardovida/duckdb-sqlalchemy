@@ -41,6 +41,12 @@ def main() -> None:
         if ep.group == "sqlalchemy.dialects" and ep.name == "duckdb"
     )
     assert entrypoint.load() is duckdb_sqlalchemy.Dialect
+    quack = next(
+        ep
+        for ep in installed.entry_points
+        if ep.group == "sqlalchemy.dialects" and ep.name == "duckdb.quack"
+    )
+    assert quack.load() is duckdb_sqlalchemy.QuackDialect
 
     engine = create_engine("duckdb:///:memory:")
     metadata = MetaData()

@@ -16,6 +16,8 @@ CASES = [
     "startup",
     "native_insert",
     "core_insert",
+    "copy_rows",
+    "arrow_returning",
     "bulk_insert",
     "arrow_insert",
     "pandas_insert",
@@ -23,12 +25,24 @@ CASES = [
     "arrow_read",
     "batch_read",
     "reflection",
+    "schema_reflection",
 ]
 
 
-def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
+def _stop_tracing() -> int | None:
+    if not tracemalloc.is_tracing():
+        return None
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    return peak
+
+
+def worker(
+    case: str, rows: int, baseline: bool = False, *, trace_memory: bool = True
+) -> dict[str, Any]:
     if case == "startup":
-        tracemalloc.start()
+        if trace_memory:
+            tracemalloc.start()
         started = time.perf_counter()
         from sqlalchemy import create_engine, text
 
@@ -39,8 +53,7 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
             assert connection.execute(text("SELECT 1")).scalar_one() == 1
         engine.dispose()
         seconds = time.perf_counter() - started
-        _, python_peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
+        python_peak = _stop_tracing()
         return {"case": case, "seconds": seconds, "python_peak_bytes": python_peak}
 
     import pandas as pd
@@ -53,6 +66,7 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
         Table,
         create_engine,
         event,
+        inspect,
         text,
     )
 
@@ -91,8 +105,20 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
                 connection.exec_driver_sql(
                     f"CREATE TABLE reflection_{index}(id INTEGER)"
                 )
+        if case == "schema_reflection":
+            for index in range(50):
+                connection.exec_driver_sql(
+                    f"CREATE TABLE Parent{index}(ID INTEGER PRIMARY KEY)"
+                )
+                connection.exec_driver_sql(
+                    f"CREATE TABLE Child{index}(p INTEGER REFERENCES parent{index}(id), Val INTEGER)"
+                )
+                connection.exec_driver_sql(
+                    f"CREATE INDEX idx{index} ON child{index}(val)"
+                )
         query_count = 0
-        tracemalloc.start()
+        if trace_memory:
+            tracemalloc.start()
         started = time.perf_counter()
         if case == "native_insert":
             native = connection.connection.dbapi_connection
@@ -103,6 +129,17 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
             ).execute(
                 table.insert(), [{"id": row[0], "value": row[1]} for row in parameters]
             )
+        elif case == "copy_rows":
+            duckdb_sqlalchemy.copy_from_rows(connection, table, parameters)
+        elif case == "arrow_returning":
+            result = connection.execute(
+                table.insert()
+                .returning(table.c.id, table.c.value)
+                .execution_options(duckdb_arrow=True),
+                [{"id": row[0], "value": row[1]} for row in parameters],
+            )
+            assert result.rowcount == rows
+            assert result.arrow.equals(arrow_table)
         elif case == "arrow_insert":
             duckdb_sqlalchemy.insert_from_arrow(connection, table, arrow_table)
         elif case == "pandas_insert":
@@ -140,6 +177,17 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
                     assert batch.num_rows <= 2048
                     count += batch.num_rows
             assert count == rows
+        elif case == "schema_reflection":
+            inspector = inspect(connection)
+            columns = inspector.get_multi_columns()
+            foreign_keys = inspector.get_multi_foreign_keys()
+            indexes = inspector.get_multi_indexes()
+            assert len(columns) == len(foreign_keys) == len(indexes) == 101
+            for index in range(50):
+                key = (None, f"Child{index}")
+                assert indexes[key][0]["column_names"] == ["Val"]
+                assert foreign_keys[key][0]["referred_table"] == f"Parent{index}"
+                assert foreign_keys[key][0]["referred_columns"] == ["ID"]
         else:
             names = [f"reflection_{i}" for i in range(100)] + ["absent"]
             reflected = dict(connection.dialect.has_multi_table(connection, names))
@@ -148,10 +196,9 @@ def worker(case: str, rows: int, baseline: bool = False) -> dict[str, Any]:
             if not baseline:
                 assert query_count <= 2, query_count
         seconds = time.perf_counter() - started
-        _, python_peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
+        python_peak = _stop_tracing()
         measured_queries = query_count
-        if not case.endswith("read") and case != "reflection":
+        if not case.endswith("read") and not case.endswith("reflection"):
             assert connection.execution_options(duckdb_arrow=False).exec_driver_sql(
                 "SELECT count(*), min(id), max(id), sum(id) FROM benchmark_data"
             ).one() == (
@@ -187,11 +234,25 @@ def main() -> None:
     parser.add_argument("--worker", choices=CASES)
     parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
     parser.add_argument("--baseline", action="store_true")
+    parser.add_argument(
+        "--no-tracemalloc",
+        action="store_true",
+        help="Measure elapsed time without Python allocation tracing overhead.",
+    )
     args = parser.parse_args()
     if args.rows <= 0 or args.repeats <= 0:
         parser.error("rows and repeats must be positive")
     if args.worker:
-        print(json.dumps(worker(args.worker, args.rows, args.baseline)))
+        print(
+            json.dumps(
+                worker(
+                    args.worker,
+                    args.rows,
+                    args.baseline,
+                    trace_memory=not args.no_tracemalloc,
+                )
+            )
+        )
         return
     results = []
     for case in args.cases:
@@ -206,6 +267,7 @@ def main() -> None:
                     "--rows",
                     str(args.rows),
                     *(["--baseline"] if args.baseline else []),
+                    *(["--no-tracemalloc"] if args.no_tracemalloc else []),
                 ],
                 check=True,
                 capture_output=True,
@@ -237,6 +299,7 @@ def main() -> None:
                 ]
             },
             "baseline": args.baseline,
+            "tracemalloc": not args.no_tracemalloc,
             "rows": args.rows,
             "repeats": args.repeats,
         },

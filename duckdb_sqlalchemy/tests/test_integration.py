@@ -121,3 +121,33 @@ def test_motherduck_prompt_jev_binds_multiple_choice_and_box() -> None:
                 assert described.one().column_type.startswith(expected_type)
     finally:
         engine.dispose()
+
+
+@mark.remote_data
+@mark.skipif(
+    not (os.getenv("MOTHERDUCK_TOKEN") or os.getenv("motherduck_token")),
+    reason="Set MOTHERDUCK_TOKEN to run real MotherDuck integration",
+)
+@mark.skipif(
+    Version(duckdb.__version__) < Version("1.5.6"),
+    reason="Session context needs an updated 1.5.6 or newer client",
+)
+def test_motherduck_session_context_isolated_between_engines() -> None:
+    from duckdb_sqlalchemy import create_motherduck_engine
+
+    database = os.getenv("MOTHERDUCK_TEST_DATABASE", "")
+    first = create_motherduck_engine(
+        database=f"md:{database}", session_context={"dialect_test": "a+b"}
+    )
+    second = create_motherduck_engine(
+        database=f"md:{database}", query={"session_context.dialect_test": "second"}
+    )
+    try:
+        query = text("SELECT session_context('dialect_test')")
+        with first.connect() as a, second.connect() as b:
+            assert a.scalar(query) == "a+b"
+            assert b.scalar(query) == "second"
+            assert a.scalar(query) == "a+b"
+    finally:
+        first.dispose()
+        second.dispose()
