@@ -82,6 +82,7 @@ from ._pool import (
     _pool_class_from_override,
     _pool_override_from_url,
 )
+from ._prepared import quack_disconnect
 from ._quack import QuackSession, checkout_quack, quack_config
 from ._statements import (
     DISCONNECT_ERROR_PATTERNS,
@@ -658,7 +659,7 @@ class ConnectionWrapper:
             except duckdb.TransactionException as exc:
                 if not _is_no_active_transaction_rollback(exc):
                     raise
-        if in_transaction:
+        if in_transaction and not (self._quack is not None and self.autocommit):
             self._begin()
 
     def _count_statement(self) -> None:
@@ -963,6 +964,8 @@ class CursorWrapper:
             return
         if _BEGIN_TRANSACTION_ISOLATION_RE.fullmatch(norm):
             self.__connection_wrapper._begin()
+            if self.__connection_wrapper._quack is not None:
+                self.__connection_wrapper._count_statement()
             return
         self.__connection_wrapper._count_statement()
         if _SET_TRANSACTION_ISOLATION_RE.fullmatch(norm):
@@ -992,7 +995,11 @@ class CursorWrapper:
             if quack is not None:
                 # Retain the original SQL below for DML counts, including
                 # UPDATE/DELETE version checks and RETURNING.
-                quack.execute(self.__c, statement, parameters)
+                if quack.execute(self.__c, statement, parameters):
+                    # SQLAlchemy skips begin() in AUTOCOMMIT. A user's BEGIN
+                    # still needs a remote COMMIT. Count the BEGIN itself so
+                    # a retry never replaces this caller-owned transaction.
+                    self.__connection_wrapper._transaction_statements = 1
             elif self._relation_requested and (
                 self._returning_arrow_batches is not None
                 or _dml_count_operation(norm) is None
@@ -4389,6 +4396,16 @@ class QuackDialect(Dialect):
         engine.dialect._hide_parameters = engine.hide_parameters
         if not isinstance(engine.pool, pool.NullPool):
             event.listen(engine, "checkout", checkout_quack)
+
+    def is_disconnect(self, e: Exception, connection: Any, cursor: Any) -> bool:
+        return quack_disconnect(e) or super().is_disconnect(e, connection, cursor)
+
+    def detect_autocommit_setting(self, dbapi_connection: Any) -> bool:
+        # skip_autocommit_rollback must still clean up a manual BEGIN.
+        return (
+            dbapi_connection.autocommit
+            and dbapi_connection._transaction_statements is None
+        )
 
     def _reaches_copy_threshold(self, context: Any, parameters: Sequence[Any]) -> bool:
         # register() would create the data source on the client only.

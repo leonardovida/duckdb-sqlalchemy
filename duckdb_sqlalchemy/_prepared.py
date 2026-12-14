@@ -12,7 +12,18 @@ from uuid import uuid4
 import duckdb
 from sqlalchemy.exc import InvalidRequestError
 
-from ._statements import _is_idempotent_statement
+from ._statements import _is_idempotent_statement, _is_transient_error
+
+
+def quack_disconnect(error: Exception) -> bool:
+    """Distinguish a lost Quack transport from a remote SQL or file error."""
+    if isinstance(error, duckdb.InvalidInputException):
+        return str(error) == "Invalid Input Error: Invalid connection id"
+    if isinstance(error, duckdb.IOException):
+        return str(error).startswith(
+            "IO Error: Failed to send message:"
+        ) and not _is_transient_error(error)
+    return False
 
 
 def _parameter_name(name: str) -> str:
@@ -80,8 +91,15 @@ class QuackBindings:
                 connection.execute(f"EXECUTE {self.name}{args}")
         except duckdb.Error as exc:
             self.last_read = None
-            if self.hide_parameters:
-                # The driver may include the EXECUTE text in the diagnostic.
-                # Preserve the DB-API exception class for SQLAlchemy.
-                raise type(exc)("Quack execution failed (parameters hidden)") from None
-            raise
+            if not self.hide_parameters:
+                raise
+            # Keep only safe metadata. A driver diagnostic can quote the
+            # literal EXECUTE arguments, including in its exception context.
+            error_type = (
+                duckdb.ConnectionException if quack_disconnect(exc) else type(exc)
+            )
+            redacted = error_type("Quack execution failed (parameters hidden)")
+            setattr(redacted, "_duckdb_transient", _is_transient_error(exc))
+        else:
+            return
+        raise redacted

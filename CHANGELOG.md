@@ -8,6 +8,8 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Fixed explicit Quack commits in AUTOCOMMIT and transient read retries with hidden parameters. Quack now discards lost server sessions and requires TLS when a certificate fingerprint is supplied. [Quack limitations and recovery](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-limitations-and-workarounds)
+
 - Added `duckdb+quack://` for proxied DuckDB 2.0 sessions with remote catalog selection, transactions, reflection and typed parameters. Each checkout gets a fresh session by default. See [Quack connections and limitations](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes). [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
 
 ## [2.0.1.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.1...v2.0.1.2) (2026-12-13)

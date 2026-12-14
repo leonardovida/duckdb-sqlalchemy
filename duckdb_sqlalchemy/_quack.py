@@ -14,6 +14,7 @@ from ._prepared import QuackBindings
 from ._statements import _skip_sql_space
 from .motherduck import DIALECT_QUERY_KEYS
 
+_BEGIN = re.compile(r"(?:begin|start)\b", re.IGNORECASE)
 _ROUTE_CHANGE = re.compile(r"(?:dis)?connect\b", re.IGNORECASE)
 
 
@@ -28,7 +29,11 @@ class QuackConfig:
 def quack_config(url: URL) -> QuackConfig:
     if Version(duckdb.__version__) < Version("2.0.0.dev0"):
         raise ArgumentError("duckdb+quack requires DuckDB 2.0 or newer for CONNECT")
-    if url.username or not url.host or not url.port or not url.password:
+    if not url.password:
+        raise ArgumentError(
+            "Could not find a Quack authentication token. Put the token in the URL password."
+        )
+    if url.username or not url.host or not url.port:
         raise ArgumentError(
             "Use duckdb+quack://:token@host:port[/database] with no username"
         )
@@ -38,14 +43,16 @@ def quack_config(url: URL) -> QuackConfig:
         raise ArgumentError("Invalid Quack host or database")
     host = f"[{url.host}]" if ":" in url.host else url.host
     options: dict[str, Any] = {}
+    seen: set[str] = set()
     for key, value in url.query.items():
         if key in DIALECT_QUERY_KEYS:
             continue
         name = key.lower()
         if name == "token":
             raise ArgumentError("Put the Quack token in the URL password")
-        if not isinstance(value, str) or name in options:
+        if not isinstance(value, str) or name in seen:
             raise ArgumentError(f"Specify Quack option {name!r} only once")
+        seen.add(name)
         if name == "disable_ssl":
             if value.lower() not in ("true", "false"):
                 raise ArgumentError("disable_ssl must be true or false")
@@ -65,6 +72,13 @@ def quack_config(url: URL) -> QuackConfig:
             options[name] = value
         elif name != "type" or value.lower() != "quack":
             raise ArgumentError(f"Unsupported Quack ATTACH option {name!r}")
+    if "ssl_fingerprint" in options:
+        if not options["ssl_fingerprint"].strip() or options.get("disable_ssl"):
+            raise ArgumentError(
+                "A Quack ssl_fingerprint requires a nonempty pin and TLS"
+            )
+        # Even loopback endpoints must use TLS when a pin is requested.
+        options["disable_ssl"] = False
     return QuackConfig(
         f"quack:{host}:{url.port}", url.database, str(url.password), options
     )
@@ -142,7 +156,8 @@ class QuackSession:
         parameters: Any,
         *,
         many: bool = False,
-    ) -> None:
+    ) -> bool:
+        """Execute one statement and report a successful explicit transaction start."""
         # Keep routing under dialect control. This protects the session
         # contract, not a sandbox for running untrusted SQL.
         if ";" in statement and len(connection.extract_statements(statement)) > 1:
@@ -159,12 +174,16 @@ class QuackSession:
         if not parameters:
             self.clear_prepared_read()
             connection.execute(statement)
+            # Let the server parse transaction options, including READ ONLY.
+            # Only mark a successful start, never a rejected or nested BEGIN.
+            return start >= 0 and _BEGIN.match(statement, start) is not None
         elif self.bindings is not None:
             self.bindings.execute(connection, statement, parameters, many=many)
         elif many:
             connection.executemany(statement, parameters)
         else:
             connection.execute(statement, parameters)
+        return False
 
 
 def checkout_quack(connection: Any, record: Any, proxy: Any) -> None:

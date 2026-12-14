@@ -140,6 +140,8 @@ Browse the **[full documentation](https://leonardovida.github.io/duckdb-sqlalche
 
 Use `URL` or `MotherDuckURL` when building connection URLs in Python. See [connection URL options](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html) for parameters and examples.
 
+For Quack deployments, review [parameter logging, TLS, transaction recovery and Superset integration status](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-limitations-and-workarounds) before connecting.
+
 ## Compatibility
 
 | Component | Requirement |
