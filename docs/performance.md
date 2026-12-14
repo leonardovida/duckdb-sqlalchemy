@@ -282,3 +282,27 @@ unchanged; bulk and pandas paths pay for checks that prevent silent coercion.
 Direct Arrow avoids Python parameter construction when the source is already
 typed Arrow. Two samples are a smoke comparison; rerun on representative
 production data before treating timing differences as stable estimates.
+
+## Quack test bench
+
+From a checkout with the development dependencies and DuckDB 2.0 installed,
+run the following commands. Both start a temporary server in a separate
+process on loopback and remove the database on exit.
+
+```sh
+python benchmarks/quack.py --rows 100000 --repeat 9
+python benchmarks/quack.py --suite
+```
+
+The first command reports median milliseconds after one warm-up per case.
+It compares the fetched rows for point lookups, grouped joins, dashboard
+filters, window functions and ordered reads with embedded DuckDB. It also
+checks table discovery, both 100-row write paths and rollback. Query timings
+reuse a connection and include fetching rows. `connect_read_close` includes
+a new connection, a count query and teardown. Compare runs with the same
+hardware, versions, row count and repetition count. Network latency to a
+remote host will change the results.
+
+The second command runs the repository's upstream SQLAlchemy dialect suite
+against a fresh Quack server with a queue pool. For focused regression tests
+run `pytest duckdb_sqlalchemy/tests/e2e/test_quack_dialect.py`.

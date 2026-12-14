@@ -77,6 +77,7 @@ devtools = [
 [project.entry-points."sqlalchemy.dialects"]
 duckdb = "duckdb_sqlalchemy:Dialect"
 "duckdb.duckdb_sqlalchemy" = "duckdb_sqlalchemy:Dialect"
+"duckdb.quack" = "duckdb_sqlalchemy:QuackDialect"
 
 [tool.pytest.ini_options]
 addopts = "--hypothesis-show-statistics --strict --strict-markers"

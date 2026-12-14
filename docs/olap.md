@@ -82,6 +82,9 @@ The helper names DuckDB's released columns by default: on DuckDB 2.0 and newer,
 
 ## Quack remote queries
 
+For a whole remote session, including transactions and schema inspection,
+use [`duckdb+quack://`](connection-urls#quack-remotes) on DuckDB 2.0 or newer.
+
 DuckDB 1.5.3 ships Quack as a core extension. Use `quack_query` for stateless
 remote queries and name the returned columns for SQLAlchemy:
 

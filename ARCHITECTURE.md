@@ -8,6 +8,10 @@ boundaries:
 - `duckdb_sqlalchemy/__init__.py` contains the dialect, the DBAPI shim, the
   connection and cursor wrappers (shared-result buffering, DML rowcount), the
   statement and DDL compilers, the execution context, and reflection.
+- `duckdb_sqlalchemy/_quack.py` validates the Quack URL, attaches the server
+  and establishes the proxy before the first transaction. `_prepared.py`
+  adapts parameter binding for clients that cannot forward it natively.
+  Keep the original statement in the cursor for row counts and retries.
 - `duckdb_sqlalchemy/motherduck.py` handles MotherDuck URL shaping, engine
   construction, token detection, and path-vs-config query partitioning.
 - `duckdb_sqlalchemy/url.py` builds plain DuckDB URLs (`URL`, deprecated

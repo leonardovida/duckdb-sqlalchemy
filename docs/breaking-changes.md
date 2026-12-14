@@ -17,6 +17,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **Quack server sessions**. With DuckDB 2.0 or newer, use [`duckdb+quack://:token@host:port/catalog`](connection-urls#quack-remotes) for remote transactions and reflection. Existing `duckdb://` engines are unchanged. Quack defaults to `NullPool` and accepts one statement at a time. Keep `duckdb_arrow` disabled. On clients without native parameter forwarding, bound values appear in server-side SQL text. Review server logging before passing sensitive data. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+
 ## [2.0.1.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.1...v2.0.1.2) (2026-12-13)
 
 - **Generated keys and defaults with Arrow**. Single inserts and updates that use implicit `RETURNING` now populate SQLAlchemy's generated keys and server defaults alongside the Arrow table. A single-object ORM flush previously failed to obtain the generated key. No model changes are needed. [#247](https://github.com/leonardovida/duckdb-sqlalchemy/pull/247)

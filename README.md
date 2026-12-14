@@ -134,6 +134,7 @@ Browse the **[full documentation](https://leonardovida.github.io/duckdb-sqlalche
 | In-memory DuckDB | `duckdb:///:memory:` |
 | Local DuckDB file | `duckdb:///analytics.duckdb` |
 | Absolute file path on Unix/macOS | `duckdb:////absolute/path/to/analytics.duckdb` |
+| [Quack server](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) (DuckDB 2.0+) | `duckdb+quack://:token@host:port/catalog` |
 | MotherDuck workspace | `duckdb:///md:` |
 | Existing MotherDuck database | `duckdb:///md:my_db` |
 

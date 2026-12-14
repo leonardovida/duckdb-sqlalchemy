@@ -82,6 +82,7 @@ from ._pool import (
     _pool_class_from_override,
     _pool_override_from_url,
 )
+from ._quack import QuackSession, checkout_quack, quack_config
 from ._statements import (
     DISCONNECT_ERROR_PATTERNS,
     _dml_count_operation,
@@ -224,6 +225,7 @@ register_extension_types()
 
 __all__ = [
     "Dialect",
+    "QuackDialect",
     "ConnectionWrapper",
     "CursorWrapper",
     "DBAPI",
@@ -511,6 +513,7 @@ class ConnectionWrapper:
 
     def __init__(self, c: duckdb.DuckDBPyConnection) -> None:
         self.__c = c
+        self._quack: Optional[QuackSession] = None
         self.notices = list()
         self._pending_cursor: Optional["weakref.ReferenceType[CursorWrapper]"] = None
         # Arrow reader handed out by a raw to_arrow_reader() call. It can
@@ -607,8 +610,17 @@ class ConnectionWrapper:
             except Exception:
                 pass
             raise
+        in_transaction = self._transaction_statements is not None
         self._transaction_statements = None
-        self.__c.commit()
+        if self._quack is not None:
+            self._quack.clear_prepared_read()
+            # After CONNECT, commit() checks the local transaction and does
+            # nothing. An explicit COMMIT reaches the server. In AUTOCOMMIT
+            # there is no remote transaction to finish.
+            if in_transaction:
+                self.__c.execute("COMMIT")
+        else:
+            self.__c.commit()
 
     def rollback(self) -> None:
         # Rolling back ends the unit of work, and it runs on every pool
@@ -625,6 +637,8 @@ class ConnectionWrapper:
             self._pending_cursor = None
             self._transaction_statements = None
             self._close_raw_reader()
+            if self._quack is not None:
+                self._quack.clear_prepared_read()
             self.__c.rollback()
 
     def _end_transaction(self, *, commit: bool) -> None:
@@ -666,6 +680,8 @@ class ConnectionWrapper:
             self._buffer_pending_result()
             self._discard_abandoned_result()
             self._count_statement()
+            if self._quack is not None:
+                self._quack.clear_prepared_read()
             return attribute(*args, **kwargs)
 
         return call_native
@@ -919,7 +935,11 @@ class CursorWrapper:
             params = list(parameters)
         self._before_execute()
         self.__connection_wrapper._count_statement()
-        self.__c.executemany(statement, params)
+        quack = self.__connection_wrapper._quack
+        if quack is not None:
+            quack.execute(self.__c, statement, params, many=True)
+        else:
+            self.__c.executemany(statement, params)
         if self._capture_dml_rowcount(statement):
             # DuckDB exposes only the final count for executemany, not a total.
             self._dml_rowcount = None
@@ -950,6 +970,10 @@ class CursorWrapper:
         elif _is_ignored_postgres_config_set(norm):
             self._clear_result()
         elif norm.startswith("register"):
+            if self.__connection_wrapper._quack is not None:
+                raise InvalidRequestError(
+                    "Cannot register client data in a Quack session"
+                )
             view_name, df = _parse_register_params(parameters)
             # register() is not execute(): DuckDB 2.0 refuses it while an
             # earlier result is unfinished.
@@ -964,7 +988,12 @@ class CursorWrapper:
             elif norm == "show standard_conforming_strings":
                 statement = "select 'on' as standard_conforming_strings"
                 parameters = None
-            if self._relation_requested and (
+            quack = self.__connection_wrapper._quack
+            if quack is not None:
+                # Retain the original SQL below for DML counts, including
+                # UPDATE/DELETE version checks and RETURNING.
+                quack.execute(self.__c, statement, parameters)
+            elif self._relation_requested and (
                 self._returning_arrow_batches is not None
                 or _dml_count_operation(norm) is None
             ):
@@ -1245,6 +1274,11 @@ class DuckDBExecutionContext(_PGExecutionContext):
         cursor = getattr(self, "cursor", None)
         if isinstance(cursor, CursorWrapper):
             arrow = bool(self.execution_options.get("duckdb_arrow"))
+            if arrow and cursor.connection._quack is not None:
+                raise InvalidRequestError(
+                    "DuckDB cannot export Arrow results while CONNECT-ed. "
+                    "Disable duckdb_arrow for Quack."
+                )
             # SQLAlchemy consumes implicit RETURNING rows for generated
             # primary keys and return_defaults(), including single writes.
             # A write relation provides both those rows and typed Arrow
@@ -4316,6 +4350,49 @@ class Dialect(PGDialect_psycopg2):
             ((schema_key, table_name), table_columns)
             for table_name, table_columns in columns.items()
         )
+
+
+class QuackDialect(Dialect):
+    """Proxied DuckDB sessions using duckdb+quack://:token@host:port[/catalog]."""
+
+    driver = "quack"
+    supports_statement_cache = True
+    _hide_parameters = False
+
+    def create_connect_args(self, url: SAURL) -> Tuple[tuple, dict]:
+        return (), {"quack": quack_config(url)}
+
+    def connect(self, *cargs: Any, **cparams: Any) -> Any:
+        config = cparams.pop("quack")
+        if cargs or cparams.get("database") not in (None, "", ":memory:"):
+            raise ArgumentError("Quack requires an in-memory client database")
+        connection = super().connect(**cparams)
+        try:
+            connection._quack = QuackSession(
+                connection,
+                config,
+                self.identifier_preparer.quote_identifier,
+                self._hide_parameters,
+            )
+        except BaseException:
+            connection.close()
+            raise
+        return connection
+
+    @classmethod
+    def get_pool_class(cls, url: SAURL) -> type[pool.Pool]:
+        return _pool_class_from_override(_pool_override_from_url(url)) or pool.NullPool
+
+    @classmethod
+    def engine_created(cls, engine: Any) -> None:
+        super().engine_created(engine)
+        engine.dialect._hide_parameters = engine.hide_parameters
+        if not isinstance(engine.pool, pool.NullPool):
+            event.listen(engine, "checkout", checkout_quack)
+
+    def _reaches_copy_threshold(self, context: Any, parameters: Sequence[Any]) -> bool:
+        # register() would create the data source on the client only.
+        return False
 
 
 def _register_alembic_support() -> None:
