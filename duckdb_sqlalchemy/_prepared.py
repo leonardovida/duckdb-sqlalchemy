@@ -2,7 +2,7 @@
 
 Only used after CONNECT, while DuckDB cannot forward native parameters. Keep
 the original SQL intact (including comments, quoted text and repeated binds).
-Only EXECUTE receives literals, using the Python driver's own value converter.
+Only EXECUTE receives literals. DuckDB handles quoting and type conversion.
 """
 
 from collections.abc import Mapping
@@ -19,7 +19,14 @@ def _parameter_name(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _arguments(parameters: Any) -> str:
+def _render(value: Any) -> str:
+    # Compact SQL for common VALUES batches. Bare -2147483648 is
+    # parsed as a BIGINT in EXECUTE, so leave it to the typed converter.
+    if type(value) is int and -(2**31) < value < 2**31:
+        return str(value)
+    if type(value) is str:
+        return str(duckdb.ConstantExpression(value))
+
     # Private in DuckDB 2.0. Import lazily so other dialects (including all of
     # DuckDB 1.x) never depend on it. ConstantExpression treats a key/value
     # pair of lists as a STRUCT, whereas DB-API binding makes it a MAP.
@@ -31,13 +38,17 @@ def _arguments(parameters: Any) -> str:
             "Use a client with native CONNECT binding or DuckDB 2.0.1."
         ) from None
 
+    return value_literal(value)
+
+
+def _arguments(parameters: Any) -> str:
     if isinstance(parameters, Mapping):
         # exec_driver_sql can supply a mapping for DuckDB's $name syntax.
         return ", ".join(
-            f"{_parameter_name(name)} := {value_literal(value)}"
+            f"{_parameter_name(name)} := {_render(value)}"
             for name, value in parameters.items()
         )
-    return ", ".join(map(value_literal, parameters))
+    return ", ".join(map(_render, parameters))
 
 
 class QuackBindings:
