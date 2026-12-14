@@ -8,9 +8,38 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
-- Fixed explicit Quack commits in AUTOCOMMIT and transient read retries with hidden parameters. Quack now discards lost server sessions and requires TLS when a certificate fingerprint is supplied. [Quack limitations and recovery](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-limitations-and-workarounds)
+## [2.0.1.3](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.2...v2.0.1.3) (2026-12-14)
 
-- Added `duckdb+quack://` for proxied DuckDB 2.0 sessions with remote catalog selection, transactions, reflection and typed parameters. Each checkout gets a fresh session by default. See [Quack connections and limitations](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes). [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+### Highlights
+
+- Connect a SQLAlchemy application to a DuckDB server with `duckdb+quack://:token@host:port/catalog`. The client establishes the remote session before the first transaction. [Connection guide](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) · [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+
+### Features
+
+- Select a remote catalog, inspect its tables and columns, and use Core and ORM queries with typed parameters, generated keys and version checks. Quack opens a fresh session per checkout by default. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+
+### Bug Fixes
+
+- An explicit `BEGIN` in Quack AUTOCOMMIT now commits on the server and returns to autocommit. Redacting bound values preserves configured transient read retries. A lost session invalidates the connection. [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
+
+### Maintenance
+
+- The [public workarounds guide](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-limitations-and-workarounds) explains when native binding is used, how to recover from a lost connection and what Superset integration still requires. [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
+
+### Tooling and Release
+
+- The [test bench](https://leonardovida.github.io/duckdb-sqlalchemy/performance.html#quack-test-bench) runs a separate Quack server. Both SQLAlchemy 2.0 and 2.1 suites now gate merges. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249) · [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
+
+### Compatibility
+
+- Quack requires Python 3.11 or newer and DuckDB 2.0 or newer. Use one statement at a time and leave `duckdb_arrow` disabled. Existing `duckdb://` and MotherDuck connections retain their previous requirements. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+- **Server logs can contain parameter values** when the [Quack binding workaround](https://github.com/duckdb/duckdb-quack/issues/323) is active, even with `hide_parameters=True`. A certificate fingerprint requires TLS. Verify an uncertain commit before repeating a write. [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
+
+### Verification
+
+- The [test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/49399862403) covers real Quack transactions, certificate pinning, server restarts, connection invalidation and installed distributions. [Lint and type checks](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/49399862145) also passed. [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.2...v2.0.1.3
 
 ## [2.0.1.2](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.1...v2.0.1.2) (2026-12-13)
 
