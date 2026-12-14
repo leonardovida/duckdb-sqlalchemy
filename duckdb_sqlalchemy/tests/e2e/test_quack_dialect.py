@@ -4,7 +4,7 @@ import datetime as dt
 import math
 import uuid
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import duckdb
 import pytest
@@ -390,6 +390,9 @@ def test_remote_authentication_failure_does_not_expose_token(
         {"disable_ssl": ["true", "false"]},
         {"client_id": "once", "CLIENT_ID": "twice"},
         {"type": "another"},
+        {"type": "quack", "TYPE": "quack"},
+        {"ssl_fingerprint": " ", "disable_ssl": "false"},
+        {"ssl_fingerprint": "pin", "disable_ssl": "true"},
         {"heartbeat_timeout": "-1"},
         {"heartbeat_timeout": str(2**64)},
         {"unknown": "ignored"},
@@ -488,3 +491,179 @@ def test_parallel_readers_have_independent_session_state(
         assert list(executor.map(read, [1, 2, 3])) == [
             [(i, name)] * 2 for i, name in enumerate(("Huey", "Dewey", "Louie"), 1)
         ]
+
+
+@pytest.mark.parametrize(
+    "start,finish,keep",
+    [
+        ("BEGIN", "COMMIT", True),
+        ("BEGIN TRANSACTION", None, True),
+        ("BEGIN TRANSACTION ISOLATION LEVEL READ COMMITTED", "COMMIT", True),
+        ("; /* outer /* nested */ */ BEGIN -- line\n WORK;", "END WORK", True),
+        ("START /* scope */ TRANSACTION READ WRITE", "COMMIT TRANSACTION", True),
+        ("BEGIN", "ROLLBACK", False),
+        ("BEGIN TRANSACTION", "ABORT", False),
+    ],
+)
+def test_explicit_transaction_in_autocommit(
+    quack_server: URL,
+    make_engine: EngineFactory,
+    start: str,
+    finish: str | None,
+    keep: bool,
+) -> None:
+    engine = make_engine(quack_server, isolation_level="AUTOCOMMIT")
+    name = "tx_" + uuid.uuid4().hex
+    with engine.connect() as observer:
+        observer.exec_driver_sql(f"CREATE TABLE {name}(id INTEGER)")
+        with engine.connect() as writer:
+            writer.exec_driver_sql(start)
+            writer.exec_driver_sql(f"INSERT INTO {name} VALUES (?)", (1,))
+            assert (
+                observer.exec_driver_sql(f"SELECT count(*) FROM {name}").scalar_one()
+                == 0
+            )
+            if finish:
+                writer.exec_driver_sql(finish)
+            else:
+                writer.commit()
+            assert observer.exec_driver_sql(
+                f"SELECT count(*) FROM {name}"
+            ).scalar_one() == int(keep)
+            writer.exec_driver_sql(f"INSERT INTO {name} VALUES (2)")
+            # A manual end must not leave the next statement in a transaction.
+            writer.commit()
+            writer.exec_driver_sql("COMMIT")
+        assert observer.exec_driver_sql(
+            f"SELECT id FROM {name} ORDER BY id"
+        ).scalars().all() == ([1, 2] if keep else [2])
+
+
+@pytest.mark.parametrize("use_api", [False, True])
+def test_explicit_autocommit_rollback_on_pool_return(
+    quack_server: URL, make_engine: EngineFactory, use_api: bool
+) -> None:
+    engine = make_engine(
+        quack_server, isolation_level="AUTOCOMMIT", poolclass=QueuePool, pool_size=1
+    )
+    with engine.connect() as conn:
+        conn.exec_driver_sql("CREATE TEMP TABLE pending_tx (v INTEGER)")
+        conn.exec_driver_sql("BEGIN")
+        conn.exec_driver_sql("INSERT INTO pending_tx VALUES (1)")
+        if use_api:
+            conn.rollback()
+    with engine.connect() as other:
+        assert (
+            other.exec_driver_sql("SELECT count(*) FROM pending_tx").scalar_one() == 0
+        )
+        other.exec_driver_sql("BEGIN READ ONLY")
+        assert other.exec_driver_sql("SELECT count(*) FROM ducks").scalar_one() == 3
+        other.commit()
+        other.exec_driver_sql("INSERT INTO pending_tx VALUES (2)")
+        assert other.exec_driver_sql("SELECT v FROM pending_tx").scalar_one() == 2
+
+
+@pytest.mark.parametrize("hide", [True, False])
+@pytest.mark.parametrize(
+    "mode", ["first", "explicit", "earlier_write", "write", "persistent", "permanent"]
+)
+def test_quack_retry_limits(
+    quack_server: URL,
+    make_engine: EngineFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    hide: bool,
+    mode: str,
+) -> None:
+    from duckdb_sqlalchemy._prepared import QuackBindings
+
+    marker = "sensitive_value_to_hide"
+    engine = make_engine(
+        quack_server,
+        hide_parameters=hide,
+        isolation_level=("AUTOCOMMIT" if mode == "explicit" else "READ COMMITTED"),
+    )
+    attempts = 0
+    original = QuackBindings.execute
+
+    # Only the transport failure is injected. Real statements on the remote
+    # session exercise the retry loop, transaction state and redaction.
+    class Transport:
+        def __init__(self, driver: Any) -> None:
+            self.driver = driver
+
+        def execute(self, query: str) -> Any:
+            nonlocal attempts
+            if query.startswith("EXECUTE "):
+                attempts += 1
+                if mode == "permanent":
+                    raise duckdb.ConversionException(f"Invalid value {marker}")
+                if attempts == 1 or mode == "persistent":
+                    raise duckdb.IOException(
+                        f"HTTP Error: 503 Service Unavailable {marker}"
+                    )
+            return self.driver.execute(query)
+
+    def intercept(self: Any, driver: Any, *args: Any, **kw: Any) -> None:
+        original(self, cast(Any, Transport(driver)), *args, **kw)
+
+    with engine.connect() as conn:
+        conn.exec_driver_sql("CREATE TEMP TABLE retry_log (v VARCHAR)")
+        conn.commit()
+        if mode == "explicit":
+            conn.exec_driver_sql("BEGIN")
+        if mode == "earlier_write":
+            conn.exec_driver_sql("INSERT INTO retry_log VALUES ('kept')")
+        monkeypatch.setattr(QuackBindings, "execute", intercept)
+        conn.execution_options(duckdb_retry_count=1)
+        if mode == "first":
+            assert conn.scalar(text("SELECT :v"), {"v": marker}) == marker
+            assert attempts == 2
+            return
+        sql = "INSERT INTO retry_log VALUES (:v)" if mode == "write" else "SELECT :v"
+        with pytest.raises(exc.DBAPIError) as err:
+            conn.execute(text(sql), {"v": marker})
+        assert attempts == (2 if mode == "persistent" else 1)
+        if hide:
+            assert err.value.orig is not None
+            assert err.value.orig.__context__ is None
+            assert marker not in str(err.value)
+            assert marker not in str(err.value.orig)
+        if mode == "earlier_write":
+            assert (
+                conn.exec_driver_sql("SELECT v FROM retry_log").scalar_one() == "kept"
+            )
+        conn.rollback()
+
+
+@pytest.mark.skipif(
+    Version(sqlalchemy.__version__) < Version("2.0.43"),
+    reason="skip_autocommit_rollback requires SQLAlchemy 2.0.43",
+)
+def test_autocommit_pool_reset_preserves_explicit_rollback(
+    quack_server: URL, make_engine: EngineFactory
+) -> None:
+    engine = make_engine(
+        quack_server,
+        isolation_level="AUTOCOMMIT",
+        skip_autocommit_rollback=True,
+        poolclass=QueuePool,
+        pool_size=1,
+    )
+    with engine.connect() as conn:
+        conn.exec_driver_sql("CREATE TEMP TABLE pending (v INT)")
+        conn.exec_driver_sql("START TRANSACTION")
+        conn.exec_driver_sql("INSERT INTO pending VALUES (1)")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM pending").scalar_one() == 0
+
+
+def test_missing_token_reports_first_unmet_requirement(
+    make_engine: EngineFactory,
+) -> None:
+    expected = (
+        "Could not find a Quack authentication token"
+        if Version(duckdb.__version__).major >= 2
+        else "requires DuckDB 2.0"
+    )
+    with pytest.raises(exc.ArgumentError, match=expected):
+        make_engine("duckdb+quack://localhost:9494/analytics")

@@ -165,6 +165,8 @@ def _is_idempotent_statement(statement: str) -> bool:
 
 
 def _is_transient_error(error: BaseException) -> bool:
+    if getattr(error, "_duckdb_transient", False) is True:
+        return True
     message = str(error).lower()
     # A "504 Gateway Timeout" is a response from the server, not a lost
     # connection, so it does not match the "timeout" disconnect pattern.

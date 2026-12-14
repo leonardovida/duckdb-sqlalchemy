@@ -146,13 +146,20 @@ The client opens a private in-memory database, attaches the endpoint and
 runs `CONNECT` before SQLAlchemy begins a transaction. The optional path
 selects the remote catalog and its `main` schema. Omit it to use the server
 default. Use `engine.begin()` to commit a block or roll it back on error.
-`isolation_level="AUTOCOMMIT"` commits each statement individually.
+With `isolation_level="AUTOCOMMIT"`, statements commit individually unless
+you explicitly issue `BEGIN` or `START TRANSACTION`. End a manual transaction
+with SQL `COMMIT` or `ROLLBACK`, or call `conn.commit()` or `conn.rollback()`.
+Subsequent statements return to autocommit. Keep the whole transaction on
+one SQLAlchemy connection. Avoid mixing SQLAlchemy and raw driver calls.
 
 Supply the token as the password and leave the username empty. The URL accepts
 the [Quack options](https://duckdb.org/docs/2.0/quack/reference#attach-options)
 `disable_ssl=true|false`, `ssl_fingerprint`, `client_id` and
-`heartbeat_timeout` in seconds. Use TLS outside loopback. The dialect rejects
-duplicate or unknown options. Pass client settings through
+`heartbeat_timeout` in seconds. Use TLS outside loopback. For a self-signed
+server certificate, obtain the fingerprint from a trusted source and pass
+`query={"ssl_fingerprint": fingerprint}` to `URL.create`. This enables TLS even
+on loopback. An empty pin, a mismatched certificate or a pin combined with
+`disable_ssl=true` fails. The dialect rejects duplicate or unknown options. Pass client settings through
 `connect_args={"config": {"threads": 2}}`.
 
 ### Session lifetime and limits
@@ -166,19 +173,67 @@ duplicate or unknown options. Pass client settings through
   `DISCONNECT` and rejects them in application SQL. Raw driver access can
   change session state. Applications that accept untrusted SQL still need
   [access controls and isolation](https://duckdb.org/docs/2.0/quack/security).
-- A read-only probe checks native parameter forwarding on each new session.
-  While [DuckDB Quack issue #323](https://github.com/duckdb/duckdb-quack/issues/323)
-  applies, the dialect uses server-side `PREPARE` and `EXECUTE` for bound
-  statements. DuckDB's Python driver renders typed values into the
-  `EXECUTE` text. **Server query logs can contain parameter values** even
-  with SQLAlchemy's `hide_parameters=True`. This fallback depends on a
-  private DuckDB 2.0 conversion API and requires a preparable statement.
-  Use parameter-free DDL. For batch inserts prefer Core table inserts,
-  which can send many rows per statement. Text `executemany` sends each
-  parameter set separately.
-- DuckDB 2.0 cannot export Arrow results or register client data in a
-  proxied session. Leave `duckdb_arrow` disabled. For local and remote
-  joins, use a regular `duckdb://` engine with [ATTACH or quack_query](olap#quack-remote-queries).
+
+### Quack limitations and workarounds
+
+These limitations were verified with DuckDB 2.0.0 and 2.0.1. The
+[Quack test bench](performance#quack-test-bench) runs real client and server
+processes on both SQLAlchemy 2.0 and 2.1 in CI.
+
+**Parameters and logging.** A read-only probe on each new session checks
+whether the client can forward a bound parameter. With
+[duckdb/duckdb-quack#323](https://github.com/duckdb/duckdb-quack/issues/323),
+the dialect prepares the original SQL on the server and sends typed values
+in the SQL text of `EXECUTE`. **Server logs and authorization callbacks can
+see the values**, even with `hide_parameters=True`. That setting hides values
+in SQLAlchemy logs and redacts fallback execution errors on the client.
+If values may never appear in SQL text, avoid sending them through this
+fallback. Do not rely on a parameterized query template alone for authorization.
+
+The fallback needs a statement that supports `PREPARE`. Use parameter-free DDL
+and prefer Core table inserts for batches. Text `executemany` sends each
+parameter set separately. The dialect reuses one prepared statement for
+consecutive eligible reads and uses DuckDB's private `value_literal` helper
+for types such as decimals and nested maps. If the helper is unavailable,
+unsupported binds raise an error. When the probe succeeds, the dialect uses
+native binding directly. Retire the fallback when the supported clients pass
+the [binding and transaction tests](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/duckdb_sqlalchemy/tests/e2e/test_quack_dialect.py)
+with native forwarding.
+
+**Commit and recovery.** The Python driver's `commit()` checks local state
+even after `CONNECT`, so the dialect sends SQL `COMMIT` for an open remote
+transaction. Keep this workaround until native commits are visible from a
+second session. A lost connection during commit leaves the outcome uncertain.
+Check the stored result using a stable request ID on a fresh connection
+before deciding whether to repeat a write. The dialect discards lost sessions
+and never replays a transaction or commit.
+
+Retries are off by default. With `duckdb_retry_count` set, only eligible
+reads that fail with a transient error can retry. A manual transaction or
+earlier work in the same transaction prevents retry. Redaction preserves
+this decision. When a session is lost, close the failed connection and
+check out a new one after the server recovers. Use
+[the restart tests](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/duckdb_sqlalchemy/tests/e2e/test_quack_transport.py)
+to verify behavior against a new client or server version.
+
+**Arrow and local data.** DuckDB 2.0 cannot export Arrow results or
+register client data in a proxied session. Leave `duckdb_arrow` disabled.
+For local and remote joins, use a regular `duckdb://` engine with
+[ATTACH or quack_query](olap#quack-remote-queries). Revisit this restriction
+when the connected driver supports relation materialization and Arrow export.
+
+### Apache Superset integration status
+
+[Superset 6.1.0](https://pypi.org/project/apache-superset/6.1.0/) requires
+SQLAlchemy 1.4. This package requires SQLAlchemy 2.x. The
+[Superset Quack proposal](https://github.com/apache/superset/pull/47074)
+has its own driver registration and connection setup. Installing this package
+alone does not enable that integration. An adapter using this dialect must
+pass the full server URL, leave the `duckdb.quack` registration to the package,
+and avoid issuing a second `ATTACH` or `CONNECT`. Omit the draft's `alias`
+option. Superset's default database policy restricts DuckDB data sources.
+Keep the policy in place and review deployment isolation and authorization
+with your Superset administrator before enabling a remote engine.
 
 ## Local file settings
 

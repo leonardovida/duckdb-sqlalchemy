@@ -305,4 +305,8 @@ remote host will change the results.
 
 The second command runs the repository's upstream SQLAlchemy dialect suite
 against a fresh Quack server with a queue pool. For focused regression tests
-run `pytest duckdb_sqlalchemy/tests/e2e/test_quack_dialect.py`.
+run `pytest duckdb_sqlalchemy/tests/e2e/test_quack*.py`. These include a pinned
+TLS connection and a hard server restart with an open transaction. The
+[CI workflow](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/.github/workflows/pythonapp.yaml)
+requires the benchmark correctness checks and the Quack suite on SQLAlchemy
+2.0 and 2.1. Timings are informational.
