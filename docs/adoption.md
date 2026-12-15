@@ -18,7 +18,7 @@ client requirements.
 | Python | 3.10 through 3.15 |
 | SQLAlchemy | 2.0 or 2.1. Python 3.14+ needs at least 2.0.45. SQLAlchemy 2.1 needs Python 3.11+. |
 | Local DuckDB | 1.3.0 through 2.0.x. Use 1.x on Python 3.10 and 2.x on Python 3.15. |
-| Quack | Python 3.11+, DuckDB 2.0+ and [the Quack extension](connection-urls.html#quack-remotes) |
+| Proxied Quack sessions | Python 3.11+, DuckDB 2.0+ and [the Quack extension](connection-urls.html#quack-remotes) |
 | MotherDuck | Install `"duckdb-sqlalchemy[motherduck]"` for the [compatible client range](motherduck.html#duckdb-versions). |
 | Optional integrations | `[arrow]` installs PyArrow 22+. `[pandas]` installs pandas 2.2+. Check [pandas 3 requirements](pandas-jupyter.html). |
 

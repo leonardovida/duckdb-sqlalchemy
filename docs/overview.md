@@ -47,8 +47,8 @@ includes a driver check and rollback plan.
 - **File analytics.** [Aggregate a Parquet file](parquet.html), query CSV, or
   [stream Arrow batches](performance.html#bounded-arrow-reads).
 - **Remote connections.** [MotherDuck](motherduck.html) uses `duckdb:///md:`.
-  A [Quack server](connection-urls.html#quack-remotes) uses `duckdb+quack://`
-  and has separate session and logging rules.
+  Use `duckdb+quack://` for a [proxied Quack session](connection-urls.html#quack-remotes)
+  or [`ATTACH` with `duckdb://`](olap.html#attach-for-multi-database-analytics) to join local and remote tables.
 
 ## When to reconsider
 

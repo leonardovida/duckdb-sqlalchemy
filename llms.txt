@@ -29,7 +29,8 @@ For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb
 ## Quick facts
 
 - URLs: `duckdb:///:memory:`, `duckdb:///relative/file.duckdb`, `duckdb:////absolute/file.duckdb`, `duckdb:///md:my_db` (MotherDuck). For these URLs a host, port, user or password raises `ArgumentError`.
-- [Quack](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) uses `duckdb+quack://:token@host:port/catalog`, DuckDB 2.0+, Python 3.11+ and NullPool by default. Use `URL.create` and TLS. Check server parameter logging. Do not enable `duckdb_arrow` on a Quack session.
+- [Proxied Quack access](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) uses `duckdb+quack://:token@host:port/catalog`, DuckDB 2.0+, Python 3.11+ and NullPool by default. Use `URL.create` and TLS. Check server parameter logging. Leave `duckdb_arrow` disabled in proxied sessions.
+- For non-proxied Quack access, use [`ATTACH` with a regular `duckdb://` engine](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html#attach-for-multi-database-analytics) without `CONNECT` to join local and remote tables.
 - DuckDB settings go in the URL query (`?threads=4`) or `connect_args={"config": {...}}`. The URL wins.
 - MotherDuck reads the token from the `MOTHERDUCK_TOKEN` (or `motherduck_token`) environment variable. Do not put tokens in URLs that are logged.
 - Default pools: `SingletonThreadPool` for `:memory:` (one private database per thread), `QueuePool` for files and named `:memory:name` databases (shared across the process), `NullPool` for MotherDuck. Override with `poolclass=`.

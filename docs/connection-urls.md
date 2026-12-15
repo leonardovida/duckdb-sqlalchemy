@@ -7,7 +7,7 @@ description: Choose a SQLAlchemy URL for in-memory DuckDB, local files, MotherDu
 # DuckDB SQLAlchemy connection URLs
 
 Use a standard SQLAlchemy URL for local DuckDB, an `md:` database for
-MotherDuck, or the `duckdb+quack://` scheme for a full Quack session. Build
+MotherDuck, or `duckdb+quack://` for a proxied Quack session. Build
 URLs with SQLAlchemy or this package's helpers when values need validation or
 escaping.
 
@@ -124,10 +124,19 @@ See [MotherDuck configuration](motherduck.html) for MotherDuck-specific examples
 
 ## Quack remotes
 
-Use `duckdb+quack://:token@host:port/catalog` to run a SQLAlchemy session on
-a [Quack server](https://duckdb.org/docs/2.0/quack/overview). This requires
-DuckDB 2.0 or newer, Python 3.11 or newer and the Quack extension on the
-client and server. The client must be able to load the extension locally.
+Choose how your application uses a [Quack server](https://duckdb.org/docs/2.0/quack/overview).
+
+- **Proxied session.** Use `duckdb+quack://:token@host:port/catalog` to run
+  queries, transactions and schema inspection on the server. The dialect
+  manages both `ATTACH` and `CONNECT`.
+- **Non-proxied session.** Keep your `duckdb://` engine and
+  [attach the remote catalog](olap.html#attach-for-multi-database-analytics)
+  without calling `CONNECT`. The session stays local, so a query can join
+  local tables with remote tables.
+
+The proxied dialect requires DuckDB 2.0 or newer, Python 3.11 or newer and
+the Quack extension on the client and server. The client must be able to
+load the extension locally.
 
 Build the URL with SQLAlchemy to keep special characters in the token intact.
 

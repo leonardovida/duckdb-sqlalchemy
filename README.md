@@ -50,12 +50,13 @@ or [migrate an existing application](https://leonardovida.github.io/duckdb-sqlal
 | Local file, relative to the working directory | `duckdb:///analytics.duckdb` | `QueuePool` |
 | Absolute file path on Linux or macOS | `duckdb:////data/analytics.duckdb` | `QueuePool` |
 | MotherDuck workspace or database | `duckdb:///md:` or `duckdb:///md:my_db` | `NullPool` |
-| [Quack server](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) | `duckdb+quack://:token@host:port/catalog` | `NullPool` |
+| [Proxied Quack session](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) | `duckdb+quack://:token@host:port/catalog` | `NullPool` |
 
 For **MotherDuck**, install `python -m pip install "duckdb-sqlalchemy[motherduck]"`.
 Supply `MOTHERDUCK_TOKEN` through your environment and keep it out of connection
 strings. See [authentication and read scaling](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html).
-For **Quack**, build the URL with `URL.create` and check
+For **non-proxied Quack access**, keep `duckdb://` and [attach a remote catalog](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html#attach-for-multi-database-analytics) to join local and remote tables.
+For a **proxied session**, build the URL with `URL.create` and check
 [TLS and server-side parameter logging](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-limitations-and-workarounds).
 
 ## Map a table and generate primary keys
@@ -126,7 +127,7 @@ Install `"duckdb-sqlalchemy[arrow,pandas]"` for the optional Arrow and pandas in
 ## Compatibility and limits
 
 - **Python** 3.10 through 3.15. **SQLAlchemy** 2.0 or 2.1. Use 2.0.45 or newer on Python 3.14+, and Python 3.11+ for SQLAlchemy 2.1.
-- **DuckDB** 1.3 through 2.0.x. DuckDB 2.x requires Python 3.11+. Python 3.15 requires DuckDB 2.x. [MotherDuck has its own client window](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#duckdb-versions). Quack requires DuckDB 2.0+.
+- **DuckDB** 1.3 through 2.0.x. DuckDB 2.x requires Python 3.11+. Python 3.15 requires DuckDB 2.x. [MotherDuck has its own client window](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#duckdb-versions). The proxied Quack dialect requires DuckDB 2.0+.
 - DuckDB has **no savepoints or row locks**. `begin_nested()` raises and `with_for_update()` is ignored. Check the [type and SQL reference](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html) before porting an application.
 
 See [tested configurations and integration checks](https://leonardovida.github.io/duckdb-sqlalchemy/adoption.html).
