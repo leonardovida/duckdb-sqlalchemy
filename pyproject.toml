@@ -30,7 +30,10 @@ dependencies = [
     # DuckDB 2.x needs Python 3.11 or newer, and DuckDB 1.x has no wheels for
     # Python 3.15, so resolvers pick the line that fits the interpreter.
     "duckdb>=1.3.0,<3",
-    "sqlalchemy>=2.0.0; python_version < '3.14'",
+    # Superset 6 requires SQLAlchemy 1.4. Keep that compatibility window
+    # limited to the Python versions it shares with the DuckDB 2.x client.
+    "sqlalchemy>=1.4.54; python_version >= '3.11' and python_version < '3.13'",
+    "sqlalchemy>=2.0.0; python_version < '3.11' or python_version == '3.13'",
     "sqlalchemy>=2.0.45; python_version >= '3.14'",
     "packaging>=21",
     # DuckDB imports pytz at runtime to return TIMESTAMPTZ values.
@@ -46,12 +49,13 @@ Upstream = "https://github.com/Mause/duckdb_engine"
 
 [project.optional-dependencies]
 arrow = ["pyarrow>=22.0.0"]
-pandas = ["pandas>=2.2"]
+pandas = ["pandas>=2.2", "sqlalchemy>=2.0.0"]
 # The DuckDB versions MotherDuck accepts: 1.4.1 to 1.5.x and 2.0.1. MotherDuck
 # rejects DuckDB 2.0.0 clients. Raise the cap when
 # https://motherduck.com/docs/duckdb-versions.json lists a newer max.
 motherduck = ["duckdb>=1.4.1,!=2.0.0,<2.0.2"]
 dev = [
+    "sqlalchemy>=2.0.0",
     "numpy>=1.26,<3.0; python_version < '3.13'",
     "numpy>=2.0,<3.0; python_version >= '3.13'",
     "nox>=2026.4.10,<2027.0.0",
@@ -114,6 +118,7 @@ include = [
     "/conftest.py",
     "/benchmarks",
     "/scripts/verify_distribution.py",
+    "/scripts/verify_superset.py",
 ]
 
 [build-system]

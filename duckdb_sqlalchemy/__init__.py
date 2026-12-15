@@ -45,15 +45,7 @@ from sqlalchemy.dialects.postgresql.base import (
     PGTypeCompiler,
 )
 from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2
-from sqlalchemy.engine import processors
 from sqlalchemy.engine.default import DefaultDialect, DefaultExecutionContext
-from sqlalchemy.engine.interfaces import ExecuteStyle
-from sqlalchemy.engine.reflection import (
-    ObjectKind,
-    ObjectScope,
-    ReflectionDefaults,
-    cache,
-)
 from sqlalchemy.engine.url import URL as SAURL
 from sqlalchemy.exc import (
     ArgumentError,
@@ -92,7 +84,7 @@ from ._statements import (
     _is_transient_error,
     _transaction_end,
 )
-from ._supports import has_comment_support
+from ._supports import SQLALCHEMY_2, SQLALCHEMY_VERSION, has_comment_support, processors
 from ._validation import validate_extension_name
 from .bulk import (
     copy_from_csv,
@@ -200,8 +192,18 @@ try:
 except PackageNotFoundError:  # pragma: no cover - source tree import fallback
     __version__ = "2.0.1.3"
 sqlalchemy_version = sqlalchemy.__version__
-SQLALCHEMY_VERSION = Version(sqlalchemy_version)
-SQLALCHEMY_2 = SQLALCHEMY_VERSION >= Version("2.0.0")
+
+if TYPE_CHECKING or SQLALCHEMY_2:
+    from sqlalchemy.engine.interfaces import ExecuteStyle
+    from sqlalchemy.engine.reflection import (
+        ObjectKind,
+        ObjectScope,
+        ReflectionDefaults,
+        cache,
+    )
+else:
+    from ._sqlalchemy14 import ObjectKind, ObjectScope, ReflectionDefaults, cache
+
 _EMPTY_NAMED_TYPE_LOADER = SimpleNamespace(enums={}, domains={})
 duckdb_version: str = duckdb.__version__
 _capabilities = get_capabilities(duckdb_version)
@@ -311,7 +313,8 @@ _DUCKDB_CONNECTION_EXCEPTIONS: Tuple[type, ...] = tuple(
 
 
 class DBAPI:
-    paramstyle = "numeric_dollar"
+    # SQLAlchemy 1.4 lacks the numeric_dollar parameter style.
+    paramstyle = "numeric_dollar" if SQLALCHEMY_2 else "qmark"
     apilevel = duckdb.apilevel
     threadsafety = duckdb.threadsafety
 
@@ -326,6 +329,17 @@ class DBAPI:
 
 
 class DuckDBInspector(PGInspector):
+    if not SQLALCHEMY_2:
+        # Inspector gained these convenience methods in 2.0.
+        def has_schema(self, schema_name: str, **kw: Any) -> bool:
+            with self._operation_context() as conn:
+                return self.dialect.has_schema(
+                    conn, schema_name, info_cache=self.info_cache, **kw
+                )
+
+        def clear_cache(self) -> None:
+            self.info_cache.clear()
+
     def get_enums(self, schema: Optional[str] = None) -> Any:
         """Return the user-defined ENUM types of ``schema`` (``"*"`` for all).
 
@@ -1049,6 +1063,16 @@ class CursorWrapper:
         self._buffered_description = fixed
         return fixed
 
+    if not SQLALCHEMY_2:
+
+        @description.setter
+        def description(self, value: Any) -> None:
+            # Superset 6.1 writes back the original description after fetchall.
+            # We already retain it. Never let a caller replace the metadata,
+            # including restoring a stale description after another execute.
+            if value is not self._buffered_description:
+                raise AttributeError("cursor description is read-only")
+
     @property
     def rowcount(self) -> int:
         if self._dml_rowcount is not None:
@@ -1293,7 +1317,13 @@ class DuckDBExecutionContext(_PGExecutionContext):
             needs_rows = arrow and (
                 self._is_implicit_returning
                 or (
-                    self.execute_style is ExecuteStyle.INSERTMANYVALUES
+                    not SQLALCHEMY_2
+                    and self.executemany
+                    and bool(getattr(self.compiled, "returning", None))
+                )
+                or (
+                    SQLALCHEMY_2
+                    and self.execute_style is ExecuteStyle.INSERTMANYVALUES
                     and bool(getattr(self.compiled, "effective_returning", None))
                 )
             )
@@ -1328,7 +1358,8 @@ class DuckDBExecutionContext(_PGExecutionContext):
             **kwargs,
         )
         if (
-            context.execute_style is ExecuteStyle.INSERTMANYVALUES
+            SQLALCHEMY_2
+            and context.execute_style is ExecuteStyle.INSERTMANYVALUES
             and dialect._routes_insertmanyvalues_to_register(context)
         ):
             context.execute_style = ExecuteStyle.EXECUTEMANY
@@ -1396,6 +1427,8 @@ class DuckDBExecutionContext(_PGExecutionContext):
             # Native RETURNING rowcount is -1. Materialize its write result
             # so ORM version checks can verify affected rows on SQLAlchemy 2.0.
             returning_rows = getattr(self, "_insertmanyvalues_rows", None)
+            if not SQLALCHEMY_2 and self.executemany:
+                returning_rows = cursor._buffered_rows
             if returning_rows is not None:
                 self._rowcount = len(returning_rows)
                 batches = getattr(cursor, "_returning_arrow_batches", None)
@@ -2148,7 +2181,10 @@ class DuckDBNullType(sqltypes.NullType):
 class Dialect(PGDialect_psycopg2):
     name = "duckdb"
     driver = "duckdb_sqlalchemy"
-    type_compiler_cls = DuckDBTypeCompiler
+    if TYPE_CHECKING or SQLALCHEMY_2:
+        type_compiler_cls = DuckDBTypeCompiler
+    else:
+        type_compiler = DuckDBTypeCompiler
     supports_identity_columns = False
     # duckdb_sequence_name names the sequence the dialect creates for an
     # autoincrement integer primary key instead of <table>_<column>_seq. A Column
@@ -2209,6 +2245,9 @@ class Dialect(PGDialect_psycopg2):
     ) -> None:
         kwargs["use_native_hstore"] = False
         super().__init__(*args, **kwargs)
+        if not SQLALCHEMY_2:
+            # In 1.4 the instance replaces the compiler class on construction.
+            self.type_compiler_instance = self.type_compiler
         self.exact_decimal_division = exact_decimal_division
         self._backslash_escapes = False
         self._capabilities = get_capabilities(duckdb.__version__)
@@ -2279,8 +2318,12 @@ class Dialect(PGDialect_psycopg2):
 
         return ConnectionWrapper(conn)
 
-    def on_connect(self) -> None:
-        pass
+    def on_connect(self) -> Optional[Callable[[Any], None]]:
+        # 2.x applies the engine isolation level itself. In 1.4 this hook
+        # belongs to the dialect, and psycopg2's hook expects a PG connection.
+        if not SQLALCHEMY_2 and self.isolation_level is not None:
+            return partial(self.set_isolation_level, level=self.isolation_level)
+        return None
 
     @classmethod
     def get_pool_class(cls, url: SAURL) -> type[pool.Pool]:
@@ -2316,9 +2359,11 @@ class Dialect(PGDialect_psycopg2):
             return "AUTOCOMMIT"
         return self._transaction_isolation_level
 
-    def set_isolation_level(
-        self, dbapi_connection: Any, level: "IsolationLevel"
-    ) -> None:
+    def set_isolation_level(self, dbapi_connection: Any, level: str) -> None:
+        if not SQLALCHEMY_2:
+            level = level.replace("_", " ").upper()
+            if level not in self.get_isolation_level_values(dbapi_connection):
+                raise ArgumentError(f"Invalid DuckDB isolation level {level!r}")
         dbapi_connection.autocommit = level == "AUTOCOMMIT"
 
     def do_rollback(self, dbapi_connection: Any) -> None:
@@ -4203,6 +4248,19 @@ class Dialect(PGDialect_psycopg2):
     def do_executemany(
         self, cursor: Any, statement: Any, parameters: Any, context: Optional[Any] = ...
     ) -> None:
+        # 1.4 sends Core RETURNING through executemany. DuckDB retains only
+        # the last result, so drain each set before submitting the next one.
+        if (
+            not SQLALCHEMY_2
+            and parameters
+            and getattr(getattr(context, "compiled", None), "returning", None)
+        ):
+            rows = []
+            for values in parameters:
+                cursor.execute(statement, values)
+                rows.extend(cursor.fetchall())
+            cursor._store_buffered_result(rows, cursor.description, len(rows))
+            return
         if (
             context is not None
             and getattr(context, "isinsert", False)

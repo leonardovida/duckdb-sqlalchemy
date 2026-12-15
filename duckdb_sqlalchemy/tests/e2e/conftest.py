@@ -5,8 +5,9 @@ from pathlib import Path
 from typing import Any, Callable, Generator, List
 
 import pytest
-from sqlalchemy import URL, create_engine
-from sqlalchemy.engine import Engine
+import sqlalchemy
+from sqlalchemy import create_engine
+from sqlalchemy.engine import URL, Engine
 
 EngineFactory = Callable[..., Engine]
 
@@ -23,6 +24,10 @@ def make_engine() -> Generator[EngineFactory, None, None]:
     def factory(url: Any, **kwargs: Any) -> Engine:
         if isinstance(url, Path):
             url = f"duckdb:///{url.as_posix()}"
+        if sqlalchemy.__version__.startswith("1."):
+            # Run the shared transaction tests with the 2.x Connection API.
+            # Superset itself uses 1.4's legacy mode.
+            kwargs.setdefault("future", True)
         engine = create_engine(url, **kwargs)
         engines.append(engine)
         return engine

@@ -17,6 +17,7 @@ client requirements.
 | --- | --- |
 | Python | 3.10 through 3.15 |
 | SQLAlchemy | 2.0 or 2.1. Python 3.14+ needs at least 2.0.45. SQLAlchemy 2.1 needs Python 3.11+. |
+| [Apache Superset](superset.html) | Superset 6.0.0 and 6.1.0 use SQLAlchemy 1.4.54 on Python 3.11 in CI. The compatibility layer also runs on Python 3.12. Superset 7.0.0rc3 uses SQLAlchemy 2.0.52 and needs a deployment policy that permits DuckDB. |
 | Local DuckDB | 1.3.0 through 2.0.x. Use 1.x on Python 3.10 and 2.x on Python 3.15. |
 | Proxied Quack sessions | Python 3.11+, DuckDB 2.0+ and [the Quack extension](connection-urls.html#quack-remotes) |
 | MotherDuck | Install `"duckdb-sqlalchemy[motherduck]"` for the [compatible client range](motherduck.html#duckdb-versions). |

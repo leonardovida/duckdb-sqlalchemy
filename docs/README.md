@@ -6,7 +6,7 @@ source guides below.
 | Task | Guides |
 | --- | --- |
 | Pick a driver and install it | [Compare drivers](overview.md) · [Get started](getting-started.md) · [Migrate from duckdb-engine](migration-from-duckdb-engine.md) |
-| Connect an application | [URLs and Quack](connection-urls.md) · [Configuration](configuration.md) · [MotherDuck](motherduck.md) · [Dives](dives.md) |
+| Connect an application | [URLs and Quack](connection-urls.md) · [Apache Superset](superset.md) · [Configuration](configuration.md) · [MotherDuck](motherduck.md) · [Dives](dives.md) |
 | Query data | [ORM](orm.md) · [Parquet](parquet.md) · [Table functions and COPY](olap.md) · [pandas and Jupyter](pandas-jupyter.md) |
 | Manage a schema | [Alembic](alembic.md) · [Types and SQL behavior](types-and-caveats.md) |
 | Diagnose problems | [Troubleshooting](troubleshooting.md) · [Performance](performance.md) · [Compatibility](adoption.md) · [Behavior changes](breaking-changes.md) |

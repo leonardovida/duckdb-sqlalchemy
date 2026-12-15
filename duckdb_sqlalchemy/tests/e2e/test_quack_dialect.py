@@ -11,7 +11,6 @@ import pytest
 import sqlalchemy
 from packaging.version import Version
 from sqlalchemy import (
-    URL,
     Column,
     Integer,
     MetaData,
@@ -23,7 +22,8 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.pool import NullPool, QueuePool
 
@@ -209,7 +209,10 @@ def test_bound_counts_and_returning(
         ) == list(range(5))
 
 
+@pytest.mark.skipif(Version(sqlalchemy.__version__).major < 2, reason="2.x typed ORM")
 def test_orm_versioning_and_keys(quack_server: URL, make_engine: EngineFactory) -> None:
+    from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
     class Base(DeclarativeBase):
         pass
 

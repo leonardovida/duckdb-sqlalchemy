@@ -8,6 +8,9 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Connect Apache Superset 6.0.0 and 6.1.0 to Quack with SQLAlchemy 1.4.54 on Python 3.11 or 3.12. The dialect handles 1.4 parameter binding, reflection, cursor metadata and multi-row `RETURNING`. SQLAlchemy 2.x keeps its existing query path. [Superset setup](https://leonardovida.github.io/duckdb-sqlalchemy/superset.html)
+- Added Superset API checks for SQL Lab, schema discovery and chart refresh on 6.0.0, 6.1.0 and 7.0.0rc3. The 7.0 release candidate blocks DuckDB by default. Its query checks use an isolated test configuration.
+
 - Redesigned the [documentation](https://leonardovida.github.io/duckdb-sqlalchemy/) with section search, a driver comparison, runnable ORM and Parquet guides, troubleshooting and a plain-text guide index for coding agents.
 
 ## [2.0.1.3](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.2...v2.0.1.3) (2026-12-14)
