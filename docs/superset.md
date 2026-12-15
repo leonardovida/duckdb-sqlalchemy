@@ -22,13 +22,12 @@ Superset's own metadata database separate.
 The tests use DuckDB 2.0.1 and the Quack extension. Superset 7 coverage is for
 the release candidate. Confirm the policy and requirements of your exact build.
 
-**Installation from source.** Use a checkout with the 6.x compatibility layer.
-Release 2.0.1.3 still requires SQLAlchemy 2. In a clean
-Python 3.11 environment, run these commands from a checkout containing the change.
-The cache library pins match the tested Superset 6.1 environment.
+**Install from PyPI.** Superset 6 support starts with `duckdb-sqlalchemy`
+2.0.1.4. To reproduce the tested Superset 6.1 setup, use a clean Python 3.11
+environment with the following dependencies.
 
 ```sh
-python -m pip install . "apache-superset==6.1.0" "SQLAlchemy==1.4.54" "duckdb==2.0.1" \
+python -m pip install "duckdb-sqlalchemy==2.0.1.4" "apache-superset==6.1.0" "SQLAlchemy==1.4.54" "duckdb==2.0.1" \
   "Flask-Caching==2.3.1" "cachelib==0.13.0" "cachetools==6.2.1" rich
 python -m pip check
 ```

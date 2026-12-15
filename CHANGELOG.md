@@ -8,10 +8,40 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
-- Connect Apache Superset 6.0.0 and 6.1.0 to Quack with SQLAlchemy 1.4.54 on Python 3.11 or 3.12. The dialect handles 1.4 parameter binding, reflection, cursor metadata and multi-row `RETURNING`. SQLAlchemy 2.x keeps its existing query path. [Superset setup](https://leonardovida.github.io/duckdb-sqlalchemy/superset.html)
-- Added Superset API checks for SQL Lab, schema discovery and chart refresh on 6.0.0, 6.1.0 and 7.0.0rc3. The 7.0 release candidate blocks DuckDB by default. Its query checks use an isolated test configuration.
+## [2.0.1.4](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.3...v2.0.1.4) (2026-12-15)
 
-- Redesigned the [documentation](https://leonardovida.github.io/duckdb-sqlalchemy/) with section search, a driver comparison, runnable ORM and Parquet guides, troubleshooting and a plain-text guide index for coding agents.
+### Highlights
+
+- Connect Apache Superset 6.0.0 and 6.1.0 to a DuckDB server over Quack while keeping SQLAlchemy 1.4.54. Use `duckdb+quack://` for remote SQL Lab queries, dataset discovery and charts. [Superset setup](https://leonardovida.github.io/duckdb-sqlalchemy/superset.html) · [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+
+### Features
+
+- The SQLAlchemy 1.4 compatibility layer uses positional `?` parameters and shares the dialect's schema inspection and transaction handling. Existing SQLAlchemy 2.x applications keep their current behavior. [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+
+### Bug Fixes
+
+- Superset 6.1 can restore the current cursor description after fetching rows without breaking SQL Lab or chart queries. The driver still rejects stale metadata. [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+- Multi-row Core statements with `RETURNING` on SQLAlchemy 1.4 now collect every result in input order. This buffers the returned rows in memory. [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+
+### Maintenance
+
+- Search the [documentation](https://leonardovida.github.io/duckdb-sqlalchemy/) by section, [compare Python drivers](https://leonardovida.github.io/duckdb-sqlalchemy/overview.html) and try the ORM and Parquet examples. Coding agents can use the [guide index](https://leonardovida.github.io/duckdb-sqlalchemy/llms.txt) or [full text](https://leonardovida.github.io/duckdb-sqlalchemy/llms-full.txt). [#252](https://github.com/leonardovida/duckdb-sqlalchemy/pull/252)
+- The [Quack guide](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) explains when to keep `duckdb://` with `ATTACH` for local and remote joins and when to proxy the whole session with `duckdb+quack://`. [#253](https://github.com/leonardovida/duckdb-sqlalchemy/pull/253)
+
+### Tooling and Release
+
+- CI now installs the wheel alongside Superset 6.0.0, 6.1.0 and 7.0.0rc3 and exercises the REST API against a real Quack server. [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+
+### Compatibility
+
+- The base package accepts SQLAlchemy 1.4.54 on Python 3.11 and 3.12. The pandas and development extras require SQLAlchemy 2.x. Install Superset core and this dialect separately because the tested Superset DuckDB extras select `duckdb-engine` and pin DuckDB below 2. [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+- Superset 7.0.0rc3 blocks DuckDB data sources by default. Its test confirms that restriction before allowing queries in a disposable app. Review deployment policy with your administrator. [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+
+### Verification
+
+- The [test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/49553507691) verified table discovery, SQL previews, synchronous SQL Lab queries, dashboard creation and a chart refresh after a server-side update. [Lint and type checks](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/49553507668) passed. [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.3...v2.0.1.4
 
 ## [2.0.1.3](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.2...v2.0.1.3) (2026-12-14)
 

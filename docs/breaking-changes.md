@@ -18,10 +18,11 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
-- **SQLAlchemy 1.4 for Apache Superset 6.** On Python 3.11 and 3.12 the base package now accepts SQLAlchemy 1.4.54. An environment already on 1.4.54 can keep that version when installing the dialect. Pin `SQLAlchemy>=2` for the full application API. The pandas and development extras require 2.x. [Superset installation and tested versions](superset.html)
-- **Behavior on SQLAlchemy 1.4.** Compiled parameters use `?`. A cursor accepts the same description object after a fetch so Superset 6.1 can restore it. Multi-row Core `RETURNING` buffers each result in input order. For transactional writes use `engine.begin()` or the 1.4 `future=True` connection API. Existing SQLAlchemy 2.x engines keep their defaults.
+## [2.0.1.4](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.3...v2.0.1.4) (2026-12-15)
 
-- **Documentation navigation**. The guide URLs are unchanged. Use the [driver comparison](overview.html), [troubleshooting guide](troubleshooting.html) and section search to find setup and migration advice. No application changes are required.
+- **SQLAlchemy 1.4 for Apache Superset 6.** On Python 3.11 and 3.12 the base package now accepts SQLAlchemy 1.4.54. An environment already on 1.4.54 can keep that version when installing the dialect. Pin `SQLAlchemy>=2` for the full application API. The pandas and development extras require 2.x. [Superset installation and tested versions](superset.html) [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+- **Behavior on SQLAlchemy 1.4.** Compiled parameters use `?`. A cursor accepts the same description object after a fetch so Superset 6.1 can restore it. Multi-row Core `RETURNING` buffers each result in input order. For transactional writes use `engine.begin()` or the 1.4 `future=True` connection API. Existing SQLAlchemy 2.x engines keep their defaults. [#254](https://github.com/leonardovida/duckdb-sqlalchemy/pull/254)
+- **Documentation navigation**. The guide URLs are unchanged. Use the [driver comparison](overview.html), [troubleshooting guide](troubleshooting.html) and section search to find setup and migration advice. No application changes are required. [#252](https://github.com/leonardovida/duckdb-sqlalchemy/pull/252)
 
 ## [2.0.1.3](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.2...v2.0.1.3) (2026-12-14)
 
