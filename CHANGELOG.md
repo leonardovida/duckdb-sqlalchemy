@@ -14,15 +14,18 @@ preserved from the upstream project for historical context.
 
 ### Highlights
 
-- Connect a SQLAlchemy application to a DuckDB server with `duckdb+quack://:token@host:port/catalog`. The client establishes the remote session before the first transaction. [Connection guide](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) · [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+The new `duckdb+quack://` dialect adds **proxied sessions over Quack**. Thanks to [Madhumitha Natarajan](https://github.com/Madhu94) for contributing [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249).
+
+- **Run the whole session on the server.** Use [`duckdb+quack://:token@host:port/catalog`](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes). The dialect runs `ATTACH` and `CONNECT` before SQLAlchemy starts its first transaction, so queries, schema inspection and transaction commands all run on the server.
+- **Join local and remote tables.** Keep your existing `duckdb://` engine and [attach the Quack server as a catalog](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html#attach-for-multi-database-analytics) without calling `CONNECT`. This non-proxied workflow was already supported and needs no URL change.
 
 ### Features
 
-- Select a remote catalog, inspect its tables and columns, and use Core and ORM queries with typed parameters, generated keys and version checks. Quack opens a fresh session per checkout by default. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+- Select a remote catalog, inspect its tables and columns, and use Core and ORM queries with typed parameters, generated keys and version checks. The new dialect opens a fresh proxied session per checkout by default. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
 
 ### Bug Fixes
 
-- An explicit `BEGIN` in Quack AUTOCOMMIT now commits on the server and returns to autocommit. Redacting bound values preserves configured transient read retries. A lost session invalidates the connection. [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
+- If you issue `BEGIN` explicitly in a proxied session with `AUTOCOMMIT`, `conn.commit()` now commits on the server and restores autocommit. Redacting bound values preserves configured transient read retries. A lost session invalidates the connection. [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
 
 ### Maintenance
 
@@ -34,7 +37,7 @@ preserved from the upstream project for historical context.
 
 ### Compatibility
 
-- Quack requires Python 3.11 or newer and DuckDB 2.0 or newer. Use one statement at a time and leave `duckdb_arrow` disabled. Existing `duckdb://` and MotherDuck connections retain their previous requirements. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
+- The `duckdb+quack://` dialect requires Python 3.11 or newer and DuckDB 2.0 or newer. In proxied sessions, run one statement at a time and leave `duckdb_arrow` disabled. Existing `duckdb://` and MotherDuck connections retain their previous requirements. [#249](https://github.com/leonardovida/duckdb-sqlalchemy/pull/249)
 - **Server logs can contain parameter values** when the [Quack binding workaround](https://github.com/duckdb/duckdb-quack/issues/323) is active, even with `hide_parameters=True`. A certificate fingerprint requires TLS. Verify an uncertain commit before repeating a write. [#250](https://github.com/leonardovida/duckdb-sqlalchemy/pull/250)
 
 ### Verification
