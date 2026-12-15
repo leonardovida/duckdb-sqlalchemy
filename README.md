@@ -116,6 +116,7 @@ Install `"duckdb-sqlalchemy[arrow,pandas]"` for the optional Arrow and pandas in
 
 | Task | Start here |
 | --- | --- |
+| Connect SQL Lab and charts to a DuckDB server | [Apache Superset 6 and 7.0.0rc3](https://leonardovida.github.io/duckdb-sqlalchemy/superset.html) |
 | Set memory, threads, read-only mode or pool size | [Connection URLs](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html) · [Configuration](https://leonardovida.github.io/duckdb-sqlalchemy/configuration.html) |
 | Use DataFrames, Jupyter or Arrow batches | [pandas](https://leonardovida.github.io/duckdb-sqlalchemy/pandas-jupyter.html) · [Arrow](https://leonardovida.github.io/duckdb-sqlalchemy/performance.html#bounded-arrow-reads) |
 | Import CSV, export partitions or attach databases | [Table functions and COPY](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html) |
@@ -127,6 +128,7 @@ Install `"duckdb-sqlalchemy[arrow,pandas]"` for the optional Arrow and pandas in
 ## Compatibility and limits
 
 - **Python** 3.10 through 3.15. **SQLAlchemy** 2.0 or 2.1. Use 2.0.45 or newer on Python 3.14+, and Python 3.11+ for SQLAlchemy 2.1.
+- **Superset 6** can use SQLAlchemy 1.4.54 on Python 3.11 or 3.12 with the [source installation](https://leonardovida.github.io/duckdb-sqlalchemy/superset.html#choose-a-compatible-installation). Use SQLAlchemy 2.x for the full application API.
 - **DuckDB** 1.3 through 2.0.x. DuckDB 2.x requires Python 3.11+. Python 3.15 requires DuckDB 2.x. [MotherDuck has its own client window](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#duckdb-versions). The proxied Quack dialect requires DuckDB 2.0+.
 - DuckDB has **no savepoints or row locks**. `begin_nested()` raises and `with_for_update()` is ignored. Check the [type and SQL reference](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html) before porting an application.
 

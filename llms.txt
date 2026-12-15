@@ -23,6 +23,7 @@ For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb
 - [Getting started](https://leonardovida.github.io/duckdb-sqlalchemy/getting-started.html) includes a repeatable file-backed example.
 - [ORM and reflection](https://leonardovida.github.io/duckdb-sqlalchemy/orm.html) covers typed models, generated IDs and sessions.
 - [Parquet round trip](https://leonardovida.github.io/duckdb-sqlalchemy/parquet.html) runs without input files, pandas or PyArrow.
+- [Apache Superset](https://leonardovida.github.io/duckdb-sqlalchemy/superset.html) covers proxied Quack with Superset 6.0.0 and 6.1.0 (SQLAlchemy 1.4.54 on Python 3.11 or 3.12, source installation) and 7.0.0rc3 (SQLAlchemy 2.0, DuckDB blocked by default). Install Superset core without its DuckDB extra.
 - [Troubleshooting](https://leonardovida.github.io/duckdb-sqlalchemy/troubleshooting.html) covers plugin lookup, missing tables, SERIAL, locks and URL errors.
 - [Full Markdown guides](https://leonardovida.github.io/duckdb-sqlalchemy/llms-full.txt) combines current guidance in one file. Historical changes are linked separately.
 

@@ -134,6 +134,73 @@ jobs:
       - name: Run tests
         run: pytest -q -rs
 
+  sqlalchemy_1_4:
+    # Exercise the shared Quack suite on the Superset 6 dependency line.
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - run: |
+          python -m pip install . "SQLAlchemy==1.4.54" "duckdb==2.0.1" \
+            pytest pytest-remotedata hypothesis typing-extensions "numpy>=1.26,<3" pyarrow fsspec alembic
+          python -m pip check
+          python -I scripts/verify_distribution.py
+      - name: Test result handling, transactions, reflection and remote sessions
+        run: |
+          python -m pytest -q -rs duckdb_sqlalchemy/tests/e2e/test_{superset_compat,quack_dialect,quack_transport,reflection_names,transactions_and_pools,connection_lifecycle,identifiers,select_adaptations,files_and_table_functions}.py
+
+  superset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {superset: "6.0.0", python: "3.11"}
+          - {superset: "6.1.0", python: "3.11"}
+          - {superset: "7.0.0rc3", python: "3.12"}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v10.2.0
+      - name: Check out the Superset 7 release candidate
+        if: matrix.superset == '7.0.0rc3'
+        uses: actions/checkout@v7
+        with:
+          repository: apache/superset
+          ref: c872f24ad025650d9691544e43163057278c65dd
+          path: .superset-rc
+          persist-credentials: false
+      - name: Install Superset core and the built dialect
+        run: |
+          uv build --wheel
+          uv venv --python "${{ matrix.python }}" .superset-env
+          source .superset-env/bin/activate
+          if [[ "${{ matrix.superset }}" == "7.0.0rc3" ]]; then
+            uv pip install ./.superset-rc/superset-core ./.superset-rc \
+              "Flask-AppBuilder==5.3.0" "SQLAlchemy==2.0.52" rich "duckdb==2.0.1" dist/*.whl
+          else
+            uv pip install "apache-superset==${{ matrix.superset }}" \
+              "Flask-Caching==2.3.1" "cachelib==0.13.0" "cachetools==6.2.1" \
+              "SQLAlchemy==1.4.54" rich "duckdb==2.0.1" dist/*.whl
+          fi
+          uv pip check
+      - name: Exercise Superset APIs against local Quack
+        run: .superset-env/bin/python -I scripts/verify_superset.py
+
   sqlalchemy_prerelease:
     # Informational: upstream prerelease regressions do not block merges.
     runs-on: ubuntu-latest
@@ -316,7 +383,7 @@ jobs:
   tests_passed:
     # Single status check to require in branch rules.
     if: always()
-    needs: [build_backend, minimum_versions, sqlalchemy_2_0, optional_versions, platforms, upstream_suite, quack, distributions, benchmarks]
+    needs: [build_backend, minimum_versions, sqlalchemy_2_0, sqlalchemy_1_4, superset, optional_versions, platforms, upstream_suite, quack, distributions, benchmarks]
     runs-on: ubuntu-latest
     steps:
       - name: Check job results

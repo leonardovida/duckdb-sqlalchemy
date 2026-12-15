@@ -143,7 +143,8 @@ Build the URL with SQLAlchemy to keep special characters in the token intact.
 ```python
 import os
 
-from sqlalchemy import URL, create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import URL
 
 url = URL.create(
     "duckdb+quack",
@@ -166,7 +167,8 @@ selects the remote catalog and its `main` schema. Omit it to use the server
 default. Use `engine.begin()` to commit a block or roll it back on error.
 With `isolation_level="AUTOCOMMIT"`, statements commit individually unless
 you explicitly issue `BEGIN` or `START TRANSACTION`. End a manual transaction
-with SQL `COMMIT` or `ROLLBACK`, or call `conn.commit()` or `conn.rollback()`.
+with SQL `COMMIT` or `ROLLBACK`. On SQLAlchemy 2.x or a 1.4 engine created
+with `future=True`, you can also call `conn.commit()` or `conn.rollback()`.
 Subsequent statements return to autocommit. Keep the whole transaction on
 one SQLAlchemy connection. Avoid mixing SQLAlchemy and raw driver calls.
 
@@ -242,16 +244,11 @@ when the connected driver supports relation materialization and Arrow export.
 
 ### Apache Superset integration status
 
-[Superset 6.1.0](https://pypi.org/project/apache-superset/6.1.0/) requires
-SQLAlchemy 1.4. This package requires SQLAlchemy 2.x. The
-[Superset Quack proposal](https://github.com/apache/superset/pull/47074)
-has its own driver registration and connection setup. Installing this package
-alone does not enable that integration. An adapter using this dialect must
-pass the full server URL, leave the `duckdb.quack` registration to the package,
-and avoid issuing a second `ATTACH` or `CONNECT`. Omit the draft's `alias`
-option. Superset's default database policy restricts DuckDB data sources.
-Keep the policy in place and review deployment isolation and authorization
-with your Superset administrator before enabling a remote engine.
+Use the [Apache Superset guide](superset.html) for the tested combinations
+of Superset 6.0.0, 6.1.0 and 7.0.0rc3 with DuckDB 2.0.1. Superset 6 uses
+the SQLAlchemy 1.4 compatibility layer. The 7.0 release candidate uses
+SQLAlchemy 2 and blocks DuckDB connections by default. Check the deployment
+policy before adding the data source.
 
 ## Local file settings
 

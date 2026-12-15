@@ -8,7 +8,8 @@ from multiprocessing.connection import Connection as Pipe
 from pathlib import Path
 
 import pytest
-from sqlalchemy import URL, exc, text
+from sqlalchemy import exc, text
+from sqlalchemy.engine import URL
 from sqlalchemy.pool import QueuePool
 
 from .conftest import EngineFactory

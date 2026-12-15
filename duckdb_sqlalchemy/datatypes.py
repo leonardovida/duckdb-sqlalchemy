@@ -17,7 +17,6 @@ from sqlalchemy import exc, literal, util
 from sqlalchemy.dialects.postgresql import ARRAY as PGARRAY
 from sqlalchemy.dialects.postgresql.base import PGTypeCompiler
 from sqlalchemy.engine import Dialect
-from sqlalchemy.engine import processors as sa_processors
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import operators, sqltypes, type_api
 from sqlalchemy.sql.base import SchemaEventTarget
@@ -25,6 +24,9 @@ from sqlalchemy.sql.compiler import IdentifierPreparer
 from sqlalchemy.sql.elements import BindParameter, ColumnElement
 from sqlalchemy.sql.type_api import TypeEngine
 from sqlalchemy.types import BigInteger, Integer, SmallInteger, String
+
+from ._supports import SQLALCHEMY_2
+from ._supports import processors as sa_processors
 
 # INTEGER	INT4, INT, SIGNED	-2147483648	2147483647
 # SMALLINT	INT2, SHORT	-32768	32767
@@ -557,6 +559,10 @@ class DuckDBArray(PGARRAY):
     """LIST type that binds NumPy arrays as native Python lists."""
 
     cache_ok = True
+    if not SQLALCHEMY_2:
+        # The 1.4 PostgreSQL ARRAY bind_expression returns its input unchanged.
+        # Restore the base hook so this no-op does not disable bulk registration.
+        bind_expression = TypeEngine.bind_expression
 
     def bind_processor(self, dialect: Dialect) -> Any:
         processor = super().bind_processor(dialect)

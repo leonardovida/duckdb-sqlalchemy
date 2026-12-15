@@ -8,6 +8,7 @@
   links:
     - [connection-urls, Connection URLs and Quack]
     - [configuration, Settings and pools]
+    - [superset, Apache Superset]
     - [motherduck, MotherDuck]
     - [dives, MotherDuck Dives]
 - title: Work with data
