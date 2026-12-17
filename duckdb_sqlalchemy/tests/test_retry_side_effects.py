@@ -45,7 +45,16 @@ def test_commented_sequence_call_is_not_retried(
         assert connection.exec_driver_sql("SELECT currval('ids')").scalar_one() == 1
 
 
-@pytest.mark.parametrize("function", ["nextval", '"setval"', "md_run_job"])
+@pytest.mark.parametrize(
+    "function",
+    [
+        "nextval",
+        '"setval"',
+        "md_run_job",
+        "md_create_flight_from_github",
+        "md_update_flight_from_github",
+    ],
+)
 @pytest.mark.parametrize("separator", ["/* comment */", "-- comment\n"])
 def test_side_effect_function_comments_disable_retries(
     function: str, separator: str

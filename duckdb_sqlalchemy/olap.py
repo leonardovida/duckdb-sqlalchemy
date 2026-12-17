@@ -147,6 +147,27 @@ MOTHERDUCK_FLIGHT_SUMMARY_COLUMNS = (
     "created_at",
     "updated_at",
 )
+_FLIGHT_SUMMARY_WITH_OWNER = (*MOTHERDUCK_FLIGHT_SUMMARY_COLUMNS, "owner_name")
+_FLIGHT_GITHUB_COLUMNS = (*_FLIGHT_SUMMARY_WITH_OWNER, "github", "check_run_url")
+_GITHUB_INSTALLATION_COLUMNS = (
+    "installation_id",
+    "account_login",
+    "status",
+    "repository_selection",
+    "repositories",
+)
+_FLIGHT_USAGE_COLUMNS = (
+    "run_id",
+    "start_time",
+    "end_time",
+    "user_id",
+    "user_name",
+    "flight_id",
+    "flight_name",
+    "flight_size",
+    "trigger_type",
+    "flight_hours",
+)
 MOTHERDUCK_FLIGHT_VERSION_COLUMNS = (
     *_FLIGHT_VERSION_BASE_COLUMNS,
     *_FLIGHT_SOURCE_COLUMNS,
@@ -243,11 +264,13 @@ def _dive_detail_columns() -> Tuple[str, ...]:
 
 def _flight_summary_columns() -> Tuple[str, ...]:
     if _client_at_least("1.5.5"):
-        return (*MOTHERDUCK_FLIGHT_SUMMARY_COLUMNS, "owner_name")
+        return _FLIGHT_SUMMARY_WITH_OWNER
     return MOTHERDUCK_FLIGHT_SUMMARY_COLUMNS
 
 
-def _flight_version_columns(*, include_source: bool) -> Tuple[str, ...]:
+def _flight_version_columns(
+    *, include_source: bool, include_origin: bool
+) -> Tuple[str, ...]:
     columns = _FLIGHT_VERSION_BASE_COLUMNS
     if include_source or not _client_at_least("1.5.5"):
         columns += _FLIGHT_SOURCE_COLUMNS
@@ -258,6 +281,9 @@ def _flight_version_columns(*, include_source: bool) -> Tuple[str, ...]:
         columns += ("max_runtime_sec",)
     if _client_at_least("1.5.6"):
         columns += ("instance_type",)
+    # Older MotherDuck extensions for the same DuckDB 2.0.1 lack this column.
+    if include_origin:
+        columns += ("origin",)
     return columns
 
 
@@ -306,16 +332,20 @@ __all__ = [
     "md_delete_guide",
     "prompt_jev",
     "md_create_flight",
+    "md_create_flight_from_github",
     "md_list_flights",
+    "md_list_github_installations",
     "md_flights",
     "md_get_flight",
     "md_update_flight",
+    "md_update_flight_from_github",
     "md_delete_flight",
     "md_run_flight",
     "md_cancel_flight_run",
     "md_get_flight_run",
     "md_list_flight_runs",
     "md_flight_runs",
+    "md_flight_usage",
     "md_get_flight_logs",
     "md_flight_logs",
     "md_list_flight_versions",
@@ -354,19 +384,30 @@ def _named_parameter(name: str, value: Any) -> Any:
     )
 
 
+class _MissingFunctionName:
+    """Distinguish a legacy keyword call from an invalid positional None."""
+
+
 def table_function(
-    name: str,
+    function_name: Union[str, _MissingFunctionName] = _MissingFunctionName(),
+    /,
     *args: Any,
     columns: Optional[Union[Iterable[str], Mapping[str, str]]] = None,
     **kwargs: Any,
 ) -> Any:
+    # Keep table_function(name="...") working. With a positional function
+    # name, name= is a DuckDB argument (required by md_create_flight).
+    if isinstance(function_name, _MissingFunctionName):
+        function_name = kwargs.pop("name", None)
+    if not isinstance(function_name, str):
+        raise TypeError("table_function() requires a string function name")
     if isinstance(columns, Mapping):
         # A mapping is DuckDB's own ``columns`` name -> type parameter (read_csv,
         # read_json, ...); its keys also name the SQLAlchemy output columns.
         args = (*args, _named_parameter("columns", dict(columns)))
         columns = tuple(columns)
     named_args = tuple(_named_parameter(key, value) for key, value in kwargs.items())
-    fn = getattr(func, name)(*args, *named_args)
+    fn = getattr(func, function_name)(*args, *named_args)
     if columns:
         if hasattr(fn, "table_valued"):
             return fn.table_valued(*columns)
@@ -465,6 +506,7 @@ def prompt_jev(value: Any, instructions: Optional[Any] = None, **kwargs: Any) ->
 def _motherduck_metadata_function(
     name: str,
     default_columns: Iterable[str],
+    /,
     *,
     columns: Optional[Iterable[str]] = None,
     **kwargs: Any,
@@ -731,6 +773,25 @@ def md_create_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) 
     )
 
 
+def md_create_flight_from_github(
+    *, columns: Optional[Iterable[str]] = None, **kwargs: Any
+) -> Any:
+    """Create a Flight from github='owner/repo[@ref][:path]' on execution."""
+    return _motherduck_metadata_function(
+        "md_create_flight_from_github",
+        _FLIGHT_GITHUB_COLUMNS,
+        columns=columns,
+        **kwargs,
+    )
+
+
+def md_list_github_installations(*, columns: Optional[Iterable[str]] = None) -> Any:
+    """List the organization's GitHub App installations and repositories."""
+    return _motherduck_metadata_function(
+        "md_list_github_installations", _GITHUB_INSTALLATION_COLUMNS, columns=columns
+    )
+
+
 def md_list_flights(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
     return _motherduck_metadata_function(
         "md_list_flights",
@@ -760,6 +821,18 @@ def md_update_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) 
     return _motherduck_metadata_function(
         "md_update_flight",
         _flight_summary_columns(),
+        columns=columns,
+        **kwargs,
+    )
+
+
+def md_update_flight_from_github(
+    *, columns: Optional[Iterable[str]] = None, **kwargs: Any
+) -> Any:
+    """Update flight_id from github or its last GitHub source on execution."""
+    return _motherduck_metadata_function(
+        "md_update_flight_from_github",
+        _FLIGHT_GITHUB_COLUMNS,
         columns=columns,
         **kwargs,
     )
@@ -820,6 +893,13 @@ def md_flight_runs(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) ->
     return md_list_flight_runs(columns=columns, **kwargs)
 
 
+def md_flight_usage(*, columns: Optional[Iterable[str]] = None) -> Any:
+    """Return one usage row per Flight run. Apply filters with select().where()."""
+    return _motherduck_metadata_function(
+        "md_flight_usage", _FLIGHT_USAGE_COLUMNS, columns=columns
+    )
+
+
 def md_get_flight_logs(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
@@ -843,11 +923,15 @@ def md_flight_logs(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) ->
 
 
 def md_list_flight_versions(
-    *, columns: Optional[Iterable[str]] = None, **kwargs: Any
+    *,
+    columns: Optional[Iterable[str]] = None,
+    include_origin: bool = False,
+    **kwargs: Any,
 ) -> Any:
+    """Set include_origin to expose GitHub provenance on updated extensions."""
     return _motherduck_metadata_function(
         "md_list_flight_versions",
-        _flight_version_columns(include_source=False),
+        _flight_version_columns(include_source=False, include_origin=include_origin),
         columns=columns,
         **kwargs,
     )
@@ -861,11 +945,15 @@ def md_flight_versions(
 
 
 def md_get_flight_version(
-    *, columns: Optional[Iterable[str]] = None, **kwargs: Any
+    *,
+    columns: Optional[Iterable[str]] = None,
+    include_origin: bool = False,
+    **kwargs: Any,
 ) -> Any:
+    """Set include_origin to expose GitHub provenance on updated extensions."""
     return _motherduck_metadata_function(
         "md_get_flight_version",
-        _flight_version_columns(include_source=True),
+        _flight_version_columns(include_source=True, include_origin=include_origin),
         columns=columns,
         **kwargs,
     )

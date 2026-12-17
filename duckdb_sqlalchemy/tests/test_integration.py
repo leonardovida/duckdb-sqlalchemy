@@ -151,3 +151,69 @@ def test_motherduck_session_context_isolated_between_engines() -> None:
     finally:
         first.dispose()
         second.dispose()
+
+
+@mark.remote_data
+@mark.skipif(
+    not (os.getenv("MOTHERDUCK_TOKEN") or os.getenv("motherduck_token")),
+    reason="Set MOTHERDUCK_TOKEN to run real MotherDuck integration",
+)
+@mark.skipif(
+    Version(duckdb.__version__) < Version("1.5.3"),
+    reason="Flight helpers need DuckDB 1.5.3 or newer",
+)
+def test_motherduck_flight_helpers_match_extension() -> None:
+    from sqlalchemy import select
+
+    from duckdb_sqlalchemy import (
+        md_create_flight,
+        md_create_flight_from_github,
+        md_flight_usage,
+        md_get_flight_version,
+        md_list_flight_versions,
+        md_list_github_installations,
+        md_update_flight,
+        md_update_flight_from_github,
+    )
+
+    flight_id = "00000000-0000-0000-0000-000000000000"
+    helpers = [
+        md_create_flight(name="team's daily", source_code="print(1)"),
+        md_update_flight(flight_id=flight_id, name="renamed"),
+    ]
+    if Version(duckdb.__version__) >= Version("2.0.1"):
+        github = "example/pipelines@main:flights/daily"
+        helpers += [
+            md_create_flight_from_github(
+                github=github, name="daily", include_config=True, include_schedule=False
+            ),
+            md_update_flight_from_github(flight_id=flight_id),
+            md_update_flight_from_github(
+                flight_id=flight_id,
+                github=github,
+                name="renamed",
+                include_config=False,
+                include_schedule=True,
+            ),
+            md_list_github_installations(),
+            md_flight_usage(),
+            md_list_flight_versions(flight_id=flight_id, include_origin=True),
+            md_get_flight_version(
+                flight_id=flight_id, version_number=1, include_origin=True
+            ),
+        ]
+    database = os.getenv("MOTHERDUCK_TEST_DATABASE", "")
+    engine = create_engine(f"duckdb:///md:{database}")
+    try:
+        with engine.connect() as connection:
+            for helper in helpers:
+                # Bind the actual function without creating or changing a Flight.
+                # SELECT * checks the extension's column order independently of .c.
+                compiled = select(text("*")).select_from(helper).compile(engine)
+                params = tuple(
+                    compiled.params[name] for name in compiled.positiontup or ()
+                )
+                described = connection.exec_driver_sql(f"DESCRIBE {compiled}", params)
+                assert [row.column_name for row in described] == list(helper.c.keys())
+    finally:
+        engine.dispose()

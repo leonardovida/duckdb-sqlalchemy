@@ -47,6 +47,7 @@ For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb
 - `checkpoint(connection)` runs CHECKPOINT with the commits it needs.
 - Types in `duckdb_sqlalchemy.datatypes`: `Struct`, `Map`, `Union`, `FixedArray`, `HugeInteger`, `UBigInteger` and other DuckDB integer types.
 - MotherDuck SQL functions: `md_create_dive`, `md_update_dive_content`, `md_list_dives`, `md_get_guide`, `md_create_flight`, `md_run_flight`, `prompt_jev` and related helpers.
+- [Flights from GitHub](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html#flights-from-github) covers `md_list_github_installations`, `md_create_flight_from_github`, `md_update_flight_from_github` and opt-in version origins. Use [`md_flight_usage`](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html#flight-usage) for per-run hours.
 
 ## Execution options
 

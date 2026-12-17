@@ -2,8 +2,8 @@
 
 Each expected shape was read with ``DESCRIBE SELECT * FROM <function>(...)``
 against MotherDuck using the extension that MotherDuck serves for that DuckDB
-release. Naming a column the extension does not return fails to bind, so the
-helpers must not select more than these.
+release. When a later extension adds columns to an existing function on
+the same DuckDB release, defaults keep the earlier shape to avoid bind errors.
 """
 
 import warnings
@@ -57,6 +57,7 @@ FLIGHT = (
     "created_at",
     "updated_at",
 )
+GITHUB_FLIGHT = (*FLIGHT, "owner_name", "github", "check_run_url")
 FLIGHT_VERSION = (
     "version_id",
     "flight_id",
@@ -181,6 +182,27 @@ OBSERVED_SHAPES: Dict[str, Dict[str, Tuple[str, ...]]] = {
         "md_get_dive": (*DIVE, *DIVE_STATUS, *DIVE_VERSION_DETAIL, "content"),
         "md_list_dive_versions": DIVE_VERSION,
         "md_list_guides": GUIDE,
+        "md_create_flight_from_github": GITHUB_FLIGHT,
+        "md_update_flight_from_github": GITHUB_FLIGHT,
+        "md_list_github_installations": (
+            "installation_id",
+            "account_login",
+            "status",
+            "repository_selection",
+            "repositories",
+        ),
+        "md_flight_usage": (
+            "run_id",
+            "start_time",
+            "end_time",
+            "user_id",
+            "user_name",
+            "flight_id",
+            "flight_name",
+            "flight_size",
+            "trigger_type",
+            "flight_hours",
+        ),
         "md_get_guide": (
             *GUIDE,
             "version",
