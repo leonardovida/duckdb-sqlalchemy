@@ -8,6 +8,8 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Use the current percentage, offset and sample seed on each execution of cached `fetch(..., percent=True)` and `tablesample()` queries. Previously a cache hit could return the first query's selection.
+
 ## [2.0.1.5](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.4...v2.0.1.5) (2026-12-17)
 
 ### Highlights

@@ -265,6 +265,12 @@ DuckDB does not support these, so the statements SQLAlchemy emits for them fail:
   for small tables
 - `a.bitwise_xor(b)` compiles to `xor(a, b)`
 
+DuckDB requires constants for percentages and sample seeds. The dialect
+renders them when you execute the query, so you can reuse a statement with
+different values. For example, pass `bindparam("pct")` to
+`fetch(..., percent=True)` and supply `{"pct": 12.5}` to `conn.execute()`.
+An ordinary offset still uses a bound parameter.
+
 ## Isolation levels
 
 DuckDB has a single transaction isolation level. The dialect accepts
