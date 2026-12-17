@@ -58,7 +58,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import bindparam
 from sqlalchemy.sql.compiler import IdentifierPreparer
 from sqlalchemy.sql.elements import BindParameter, Cast, ColumnClause
-from sqlalchemy.sql.selectable import Select
+from sqlalchemy.sql.selectable import CompoundSelect, Select, TableSample
 
 from ._arrow import DuckDBArrowResult
 from ._bulk_insert import build_bulk_insert_data as _build_bulk_insert_data
@@ -1953,7 +1953,59 @@ class DuckDBJSONPath(sqltypes.JSON.JSONPathType):
         return lambda value: render(_json_pointer(value))
 
 
+class _SampleNumber(sqltypes.TypeDecorator):
+    """Render a numeric constant even when bindparam() has no declared type."""
+
+    impl = sqltypes.Numeric
+    cache_ok = True
+
+    def process_literal_param(self, value: Any, dialect: Any) -> str:
+        number = decimal.Decimal(str(value))
+        if not number.is_finite():
+            raise ValueError("Sampling requires a finite number")
+        return str(number)
+
+
 class DuckDBCompiler(PGCompiler):
+    @util.memoized_property
+    def _constant_binds(self) -> Set[str]:
+        # A bind key can occur both in a filter and in a constant-only clause.
+        # SQLAlchemy needs the same rendering mode at every occurrence, even
+        # when the first use precedes a subquery's LIMIT or TABLESAMPLE.
+        keys: Set[str] = set()
+        # Shared subqueries can have many references. Walk each node at
+        # most once, and stop at leaf columns and bind parameters.
+        pending: List[Any] = [self.statement] if self.statement is not None else []
+        seen: Set[int] = set()
+        while pending:
+            node = pending.pop()
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            if isinstance(node, TableSample):
+                for arg in (*node._get_method().clauses, node.seed):
+                    if isinstance(arg, BindParameter):
+                        keys.add(arg.key)
+            elif isinstance(node, (Select, CompoundSelect)):
+                if (node._fetch_clause_options or {}).get("percent") and isinstance(
+                    node._fetch_clause, BindParameter
+                ):
+                    keys.add(node._fetch_clause.key)
+            if not isinstance(node, (ColumnClause, BindParameter)):
+                pending.extend(node.get_children())
+        return keys
+
+    def visit_bindparam(self, bindparam: Any, *args: Any, **kw: Any) -> str:
+        if (
+            self.stack
+            and not bindparam._is_crud
+            and bindparam.key in self._constant_binds
+        ):
+            bindparam = bindparam.render_literal_execute()
+            if isinstance(bindparam.type, (sqltypes.NullType, sqltypes.Numeric)):
+                bindparam.type = _SampleNumber()
+        return super().visit_bindparam(bindparam, *args, **kw)
+
     def _json_extract(self, binary: Any, **kw: Any) -> str:
         as_json = isinstance(binary.type, sqltypes.JSON)
         function = "json_extract" if as_json else "json_extract_string"
@@ -2015,9 +2067,10 @@ class DuckDBCompiler(PGCompiler):
             return super().fetch_clause(select, **kw)
         if options["with_ties"]:
             raise CompileError("DuckDB does not support FETCH ... WITH TIES")
-        # DuckDB has no FETCH ... PERCENT, and LIMIT ... PERCENT takes a constant.
-        kw["literal_binds"] = True
-        text = "\n LIMIT %s PERCENT" % self.process(select._fetch_clause, **kw)
+        # DuckDB needs a constant percentage. Render it at execution time so
+        # cached statements don't reuse the first value. OFFSET accepts binds.
+        percent = self.process(select._fetch_clause, **dict(kw, literal_execute=True))
+        text = f"\n LIMIT {percent} PERCENT"
         if select._offset_clause is not None:
             text += " OFFSET %s" % self.process(select._offset_clause, **kw)
         return text
@@ -2028,7 +2081,7 @@ class DuckDBCompiler(PGCompiler):
         # SQL's TABLESAMPLE SYSTEM(10) samples 10 percent, but DuckDB reads a
         # bare number as a row count, and it accepts only constants.
         method = tablesample._get_method()
-        literal_kw = dict(kw, literal_binds=True)
+        literal_kw = dict(kw, literal_execute=True)
         arguments = ", ".join(
             f"{self.process(argument, **literal_kw)} PERCENT"
             for argument in method.clauses

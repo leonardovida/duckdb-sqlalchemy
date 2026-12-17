@@ -18,6 +18,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **Cached percentages and seeds**. Repeated `fetch(..., percent=True)` and `tablesample()` queries can now return different rows. Previously they could silently reuse the first percentage, offset or seed for the same statement shape. Re-run affected reports or samples with their intended values. The compiler now defers constants to execution, so use `literal_binds=True` when inspecting SQL with fixed values.
+
 ## [2.0.1.5](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.4...v2.0.1.5) (2026-12-17)
 
 - **Flight names**. Calls such as `md_create_flight(name="daily", source_code="print(1)")` previously raised `TypeError` before reaching DuckDB. They now bind `name` as a value, including names forwarded from legacy `job_name=` arguments. Review any fallback that caught that error. With `table_function`, pass the SQL function name positionally to bind a separate `name=` argument. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)

@@ -6,6 +6,7 @@ from sqlalchemy import (
     Integer,
     MetaData,
     Table,
+    bindparam,
     exc,
     func,
     insert,
@@ -72,3 +73,75 @@ def test_tablesample_samples_a_percentage(make_engine: EngineFactory) -> None:
         sampled = conn.scalar(count.select_from(seeded))
         assert 300 < sampled < 700  # 10 percent, not 10 rows
         assert conn.scalar(count.select_from(seeded)) == sampled
+
+
+def test_cached_percent_fetch_uses_current_limit_and_offset(
+    make_engine: EngineFactory,
+) -> None:
+    numbers = _numbers(make_engine, 100)
+    with numbers.info["engine"].connect() as conn:
+        base = select(numbers.c.n).order_by(numbers.c.n)
+        for percent, offset in [(10, 2), (25, 2), (25, 5), (0, 3), (100, 0)]:
+            stmt = base.offset(offset).fetch(percent, percent=True)
+            assert list(conn.scalars(stmt)) == list(range(offset, offset + percent))
+
+
+def test_percent_fetch_with_execution_parameters(make_engine: EngineFactory) -> None:
+    numbers = _numbers(make_engine, 101)
+    n = numbers.c.n
+    stmt = (
+        select(n)
+        .where(n >= bindparam("minimum"))
+        .order_by(n)
+        .offset(bindparam("start"))
+        .fetch(bindparam("percent", type_=Integer), percent=True)
+    )
+    with numbers.info["engine"].connect() as conn:
+        for percent in (10, 20):
+            params = {"minimum": 1, "start": 2, "percent": percent}
+            assert list(conn.scalars(stmt, params)) == list(range(3, 3 + percent))
+
+
+def test_shared_percent_bind_in_select_filter_and_fetch(
+    make_engine: EngineFactory,
+) -> None:
+    numbers = _numbers(make_engine, 100)
+    n = numbers.c.n
+    percent = bindparam("pct")
+    limited = (
+        select(n).where(n < percent).order_by(n).fetch(percent, percent=True).subquery()
+    )
+    stmt = select(limited.c.n, percent).order_by(limited.c.n)
+    with numbers.info["engine"].connect() as conn:
+        for value in (20, 10):
+            rows = conn.execute(stmt, {"pct": value}).all()
+            assert rows == [(i, value) for i in range(value * value // 100)]
+
+
+def test_fractional_percent_parameter(make_engine: EngineFactory) -> None:
+    numbers = _numbers(make_engine, 200)
+    stmt = (
+        select(numbers.c.n).order_by(numbers.c.n).fetch(bindparam("pct"), percent=True)
+    )
+    with numbers.info["engine"].connect() as conn:
+        assert list(conn.scalars(stmt, {"pct": 12.5})) == list(range(25))
+        with pytest.raises(exc.StatementError):
+            conn.execute(stmt, {"pct": "invalid"})
+
+
+def test_cached_tablesample_uses_current_percent_and_seed(
+    make_engine: EngineFactory,
+) -> None:
+    numbers = _numbers(make_engine, 500)
+    with numbers.info["engine"].connect() as conn:
+        for percent in (0, 100, 0):
+            sample = tablesample(numbers, percent)
+            assert conn.scalar(select(func.count()).select_from(sample)) == 5 * percent
+        for seed in (7, 42, 7):
+            sample = tablesample(numbers, func.bernoulli(50), seed=literal(seed))
+            expected = conn.exec_driver_sql(
+                f"SELECT n FROM numbers TABLESAMPLE bernoulli(50 PERCENT) REPEATABLE ({seed}) ORDER BY n"
+            ).all()
+            assert (
+                conn.execute(select(sample.c.n).order_by(sample.c.n)).all() == expected
+            )
