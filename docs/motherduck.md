@@ -18,6 +18,7 @@ keep each engine scoped to one session context or tenant when isolation matters.
 - Read [reader pools](#reader-pools-with-read-scaling) for concurrent dashboards.
 - Use [session context](#session-context) or [one Duckling per tenant](#one-duckling-per-tenant) for isolation.
 - Deploy data apps with [Dives](#dives) and the dedicated [Dive guide](dives.html).
+- [Create or update Flights from GitHub](olap.html#flights-from-github) and [query usage by run](olap.html#flight-usage).
 
 Database names may not contain commas.
 
@@ -67,13 +68,21 @@ When you connect to MotherDuck with DuckDB 2.0.1:
 - A view that you create or re-create with a DuckDB 2.0.1 client and that
   references objects in its own database keeps working when the database is
   attached under a different name.
-- DuckDB 1.x clients cannot read the `TIMESTAMPTZ_NS` type. MotherDuck sends
-  views, types and macros that use it to those clients as `UNKNOWN`, which
-  SQLAlchemy reflects as `NullType` with a warning. Use a DuckDB 2.0.1 client,
-  or cast the column to `TIMESTAMPTZ` in the view, when 1.x clients read it.
+- DuckDB 1.x clients cannot read `TIMESTAMPTZ_NS` columns, including those
+  inside nested types. MotherDuck can report the type as `UNKNOWN`, which
+  SQLAlchemy reflects as `NullType` with a warning. A scan that reads the
+  column can fail even if the 1.x query casts it. Select only compatible
+  columns, upgrade the reader to 2.0.1, or use a 2.0.1 client to create a
+  view that casts the column to `TIMESTAMPTZ` for older readers.
+- An updated extension can report a null `last_value` in `duckdb_sequences()`
+  when the sequence has no recorded value. Use `inspect(conn).has_sequence(name)`
+  to check existence independently of the last value.
 - `md_list_flight_runs()`, `md_get_flight_run()` and `md_run_flight()` add
   `started_by_id` and `started_by_name` columns, and `md_get_flight_version()`
   adds a `metadata` map. See [MotherDuck Flights](olap.html#motherduck-flights).
+- The December 17 extension adds [GitHub sources and version origins](olap.html#flights-from-github)
+  and [per-run Flight usage](olap.html#flight-usage). If the functions are
+  missing on 2.0.1, restart the client with an updated MotherDuck extension.
 
 MotherDuck publishes end-of-support dates in its
 [version lifecycle schedule](https://motherduck.com/docs/troubleshooting/version-lifecycle-schedules/)

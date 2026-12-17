@@ -8,6 +8,9 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Create or refresh MotherDuck Flights from GitHub, list installations and query usage by run. Request version provenance with `include_origin=True` on an updated DuckDB 2.0.1 MotherDuck extension.
+- Pass `name=` to Flight helpers and table functions without colliding with the Python function name. The deprecated Job helpers also forward `job_name=`.
+
 ## [2.0.1.4](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.3...v2.0.1.4) (2026-12-15)
 
 ### Highlights

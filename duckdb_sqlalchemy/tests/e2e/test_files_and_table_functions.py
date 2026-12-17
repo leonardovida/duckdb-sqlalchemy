@@ -25,6 +25,14 @@ from ... import (
     copy_from_parquet,
     copy_from_rows,
     copy_to_parquet,
+    md_create_flight,
+    md_create_flight_from_github,
+    md_create_job,
+    md_flight_usage,
+    md_get_flight_version,
+    md_list_flight_versions,
+    md_list_github_installations,
+    md_update_flight_from_github,
     read_csv,
     read_parquet,
 )
@@ -227,6 +235,109 @@ def test_table_function_column_mapping_sets_duckdb_types(
         rows = conn.execute(select(events.c.code, events.c.score)).all()
     assert rows == [("007", 1.0), ("008", 2.0)]
     assert all(isinstance(score, float) for _, score in rows)
+
+
+def test_table_function_distinguishes_function_and_flight_names(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    # Local table macros let us exercise the SQL and bindings without writing
+    # to a MotherDuck organization.
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE MACRO md_create_flight(name := 'untitled', source_code := '') "
+            "AS TABLE SELECT name AS flight_name"
+        )
+        by_keyword = table_function(name="md_create_flight", columns=["flight_name"])
+        assert conn.scalar(select(by_keyword)) == "untitled"
+        for name in ("team's daily", "daily: $1 & ?"):
+            generic = table_function(
+                "md_create_flight", name=name, columns=["flight_name"]
+            )
+            flight = md_create_flight(name=name, source_code="print(1)")
+            with pytest.warns(DeprecationWarning, match="md_create_job"):
+                job = md_create_job(
+                    job_name=name, source_code="print(1)", columns=["job_name"]
+                )
+            assert conn.scalar(select(generic)) == name
+            assert conn.scalar(select(flight.c.flight_name)) == name
+            assert conn.scalar(select(job.c.job_name)) == name
+
+
+def test_flight_github_arguments_and_nested_results(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE MACRO md_create_flight_from_github(github := '', name := '', "
+            "include_config := false, include_schedule := false) AS TABLE "
+            "SELECT name AS flight_name, struct_pack(ref := split_part(split_part(github, '@', 2), ':', 1)) AS github "
+            "WHERE include_config AND NOT include_schedule"
+        )
+        conn.exec_driver_sql(
+            "CREATE MACRO md_update_flight_from_github(flight_id := '', github := 'previous') "
+            "AS TABLE SELECT flight_id AS flight_id, struct_pack(ref := github) AS github, "
+            "NULL::VARCHAR AS check_run_url"
+        )
+        conn.exec_driver_sql(
+            "CREATE MACRO md_list_github_installations() AS TABLE "
+            "SELECT [struct_pack(repo_full_name := 'org/repo', default_branch := 'main')] AS repositories"
+        )
+        source = "org/repo@feature/v2:flights/daily"
+        created = md_create_flight_from_github(
+            github=source,
+            name="team's daily",
+            include_config=True,
+            include_schedule=False,
+            columns=["flight_name", "github"],
+        )
+        assert conn.execute(select(created)).one() == (
+            "team's daily",
+            {"ref": "feature/v2"},
+        )
+        updated = md_update_flight_from_github(flight_id="existing")
+        assert conn.execute(
+            select(updated.c.flight_id, updated.c.github, updated.c.check_run_url)
+        ).one() == ("existing", {"ref": "previous"}, None)
+        installs = md_list_github_installations()
+        assert conn.scalar(select(installs.c.repositories)) == [
+            {"repo_full_name": "org/repo", "default_branch": "main"}
+        ]
+
+
+def test_flight_version_origin_is_a_projection_option(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        for helper in (md_list_flight_versions, md_get_flight_version):
+            conn.exec_driver_sql(
+                f"CREATE MACRO {helper.__name__}(flight_id := '') AS TABLE "
+                "SELECT 1 AS flight_version, struct_pack(github := struct_pack(commit_sha := 'abc')) AS origin"
+            )
+            versions = helper(flight_id="existing", include_origin=True)
+            assert "origin" not in helper().c
+            assert conn.scalar(select(versions.c.origin)) == {
+                "github": {"commit_sha": "abc"}
+            }
+            custom = helper(include_origin=True, columns=["flight_version"])
+            assert conn.execute(select(custom)).one() == (1,)
+
+
+def test_flight_usage_by_trigger(make_engine: EngineFactory, db_path: Path) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE MACRO md_flight_usage() AS TABLE "
+            "SELECT * FROM (VALUES ('scheduled', 0.5), ('scheduled', 0.25), ('manual', 1)) "
+            "AS runs(trigger_type, flight_hours)"
+        )
+        usage = md_flight_usage()
+        total = select(func.sum(usage.c.flight_hours)).where(
+            usage.c.trigger_type == "scheduled"
+        )
+        assert conn.scalar(total) == 0.75
 
 
 def test_read_parquet_accepts_a_generator_of_paths(

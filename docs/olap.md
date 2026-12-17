@@ -75,6 +75,12 @@ parquet = table_function(
 stmt = select(parquet.c.event_id, parquet.c.ts)
 ```
 
+Pass the function name positionally when the SQL function takes a `name`
+argument. For example, `table_function("md_create_flight", name="daily",
+source_code="print(1)", columns=["flight_id"])` binds `daily` as a value.
+The existing `table_function(name="md_list_flights", columns=["flight_id"])`
+form still works when there is no SQL argument named `name`.
+
 ## Storage metadata
 
 Use `pragma_storage_info` to inspect DuckDB table storage through SQLAlchemy:
@@ -297,6 +303,90 @@ version_stmt = select(
 `requirements_txt` on DuckDB 1.5.5 and newer. Read them with
 `md_get_flight_version`.
 
+### Flights from GitHub
+
+Use an updated MotherDuck extension for DuckDB 2.0.1 and a MotherDuck
+connection. First check which repositories the organization's GitHub App
+can read. Each entry in `repositories` has a `repo_full_name` and a
+`default_branch`.
+
+```python
+from sqlalchemy import select
+from duckdb_sqlalchemy import (
+    md_create_flight_from_github,
+    md_list_github_installations,
+    md_update_flight_from_github,
+)
+
+apps = md_list_github_installations()
+apps_stmt = select(apps.c.account_login, apps.c.status, apps.c.repositories)
+
+# Executing either of these statements writes to MotherDuck and can post
+# a GitHub check. Replace the example repository and Flight ID first.
+create = md_create_flight_from_github(
+    github="example/pipelines@main:flights/daily",
+    name="daily_load",
+    include_config=False,
+    include_schedule=False,
+)
+create_stmt = select(create.c.flight_id, create.c.github, create.c.check_run_url)
+
+refresh = md_update_flight_from_github(
+    flight_id="00000000-0000-0000-0000-000000000000",
+)
+refresh_stmt = select(refresh.c.current_version, refresh.c.check_run_url)
+```
+
+The source format is `owner/repo[@ref][:path]`. Omit the ref to use the
+default branch. Config and schedule imports each default to off. On update,
+omit `github` to reuse the most recent GitHub source for that Flight, or
+pass another source to change it. An unchanged refresh can return the same
+version and a null `check_run_url`.
+
+To find the commit behind a version, pass `include_origin=True` to
+`md_list_flight_versions` or `md_get_flight_version`. This adds `origin` to
+the default result columns. An explicit `columns=` list takes precedence.
+Versions created without GitHub have a null origin.
+
+```python
+from sqlalchemy import select
+from duckdb_sqlalchemy import md_list_flight_versions
+
+versions = md_list_flight_versions(
+    flight_id="00000000-0000-0000-0000-000000000000",
+    include_origin=True,
+)
+stmt = select(versions.c.flight_version, versions.c.origin)
+with engine.connect() as conn:
+    for version, origin in conn.execute(stmt):
+        if origin and origin["github"]:
+            print(version, origin["github"]["commit_sha"])
+```
+
+### Flight usage
+
+`md_flight_usage()` returns one row per run, with the same columns as
+`md_information_schema.flight_usage`. It needs an updated MotherDuck
+extension for DuckDB 2.0.1 and query history permission. Filter with
+`where()` and group by `flight_id` to keep different Flights with the
+same name separate.
+
+```python
+from sqlalchemy import func, select
+from duckdb_sqlalchemy import md_flight_usage
+
+usage = md_flight_usage()
+scheduled_hours = (
+    select(usage.c.flight_id, func.sum(usage.c.flight_hours).label("hours"))
+    .where(usage.c.trigger_type == "scheduled")
+    .group_by(usage.c.flight_id)
+)
+```
+
+Use `run_id` to join a usage row to `md_list_flight_runs()`. The usage
+row also includes `start_time`, `end_time`, `user_id`, `user_name`,
+`flight_name`, `flight_size` and `trigger_type`.
+
 ### Columns by DuckDB version
 
 The MotherDuck extension for each DuckDB release returns a slightly different
@@ -314,6 +404,7 @@ columns that the extension for your installed DuckDB version returns:
 | `instance_type` | `md_list_flight_versions`, `md_get_flight_version` | 1.5.6+ |
 | `started_by_id`, `started_by_name` | `md_list_flight_runs`, `md_get_flight_run`, `md_run_flight` | 2.0.1+ |
 | `metadata` | `md_get_flight_version` | 2.0.1+ |
+| `origin` (opt in with `include_origin=True`) | `md_list_flight_versions`, `md_get_flight_version` | Updated 2.0.1 extension |
 
 Updated MotherDuck extensions for DuckDB 1.5.6 can also return run authors
 and version metadata. The 1.5.6 defaults stay compatible with earlier builds.

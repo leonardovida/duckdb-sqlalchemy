@@ -508,6 +508,13 @@ def test_table_function_rejects_invalid_named_parameter() -> None:
         olap.table_function("read_csv", "file.csv", **kwargs)
 
 
+def test_missing_function_name_does_not_promote_a_bound_value() -> None:
+    with pytest.raises(TypeError, match="function name"):
+        olap.table_function()
+    with pytest.raises(TypeError, match="function name"):
+        olap.table_function(None, name="daily")
+
+
 @pytest.mark.parametrize(
     "client_version,has_region", [("1.5.1", False), ("1.5.3", True)]
 )
