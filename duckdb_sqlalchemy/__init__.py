@@ -58,7 +58,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import bindparam
 from sqlalchemy.sql.compiler import IdentifierPreparer
 from sqlalchemy.sql.elements import BindParameter, Cast, ColumnClause
-from sqlalchemy.sql.selectable import CompoundSelect, Select, TableSample
+from sqlalchemy.sql.selectable import CompoundSelect, Select, TableClause, TableSample
 
 from ._arrow import DuckDBArrowResult
 from ._bulk_insert import build_bulk_insert_data as _build_bulk_insert_data
@@ -1975,7 +1975,7 @@ class DuckDBCompiler(PGCompiler):
         keys: Set[str] = set()
         # Shared subqueries can have many references. Walk each node at
         # most once, and stop at leaf columns and bind parameters.
-        pending: List[Any] = [self.statement] if self.statement is not None else []
+        pending: List[Any] = [entry["selectable"] for entry in self.stack]
         seen: Set[int] = set()
         while pending:
             node = pending.pop()
@@ -1991,7 +1991,7 @@ class DuckDBCompiler(PGCompiler):
                     node._fetch_clause, BindParameter
                 ):
                     keys.add(node._fetch_clause.key)
-            if not isinstance(node, (ColumnClause, BindParameter)):
+            if not isinstance(node, (ColumnClause, BindParameter, TableClause)):
                 pending.extend(node.get_children())
         return keys
 
