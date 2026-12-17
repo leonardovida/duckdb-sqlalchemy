@@ -32,15 +32,18 @@ with engine.begin() as conn:
     conn.execution_options(duckdb_copy_threshold=10000).execute(table.insert(), rows)
 ```
 
-Set the threshold to 0 to use the ordinary path. Successful conversion is
-prepared once and reused by execution.
+Set the threshold to 0 to use the ordinary path. The dialect normally
+prepares the conversion once and reuses it. If a `before_cursor_execute` or
+`do_executemany` listener can modify the parameters, the dialect checks the
+final values again before registering them. If a cursor listener changes
+the SQL, DuckDB executes the replacement statement directly.
 
 Arrow and pandas infer one type per column, so some batches would store
 different values than individually bound parameters. Those batches stay on the
 ordinary path, which stores the same values and takes longer. A batch stays on
 the ordinary path when:
 
-- the statement has RETURNING, `values()` expressions, prefixes such as
+- the statement uses `Insert.from_select()` or has RETURNING, `values()` expressions, prefixes such as
   `OR REPLACE`, hints or CTEs, or the table has SQL-expression or sequence
   defaults
 - a column type has a bind expression, or is a `Map` or `Union`

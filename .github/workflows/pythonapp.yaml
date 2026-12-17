@@ -154,7 +154,7 @@ jobs:
           python -I scripts/verify_distribution.py
       - name: Test result handling, transactions, reflection and remote sessions
         run: |
-          python -m pytest -q -rs duckdb_sqlalchemy/tests/e2e/test_{superset_compat,quack_dialect,quack_transport,reflection_names,transactions_and_pools,connection_lifecycle,identifiers,select_adaptations,files_and_table_functions}.py
+          python -m pytest -q -rs duckdb_sqlalchemy/tests/e2e/test_{superset_compat,quack_dialect,quack_transport,reflection_names,transactions_and_pools,connection_lifecycle,identifiers,select_adaptations,files_and_table_functions,bulk_statement_semantics}.py
 
   superset:
     runs-on: ubuntu-latest
