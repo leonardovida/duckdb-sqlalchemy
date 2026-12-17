@@ -8,8 +8,34 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
-- Create or refresh MotherDuck Flights from GitHub, list installations and query usage by run. Request version provenance with `include_origin=True` on an updated DuckDB 2.0.1 MotherDuck extension.
-- Pass `name=` to Flight helpers and table functions without colliding with the Python function name. The deprecated Job helpers also forward `job_name=`.
+## [2.0.1.5](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.4...v2.0.1.5) (2026-12-17)
+
+### Highlights
+
+- Manage [MotherDuck Flights from GitHub](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html#flights-from-github) with SQLAlchemy and trace a deployed version to the commit it came from. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
+
+### Features
+
+- Check repository access with `md_list_github_installations()`. Use `md_create_flight_from_github()` or `md_update_flight_from_github()` to import source code. Config and schedule imports are opt-in. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
+- Query [Flight usage](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html#flight-usage) with `md_flight_usage()`. Each row represents one run. Join on `run_id` or aggregate `flight_hours` by Flight, size or trigger. Reading usage requires query history permission. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
+
+### Bug Fixes
+
+- Passing `name=` to create or rename a Flight used to raise `TypeError` before DuckDB received the statement. The dialect now binds the name as a value, including names passed through the legacy `job_name=` argument. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
+
+### Maintenance
+
+- The [MotherDuck guide](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#duckdb-20-clients-on-motherduck) explains how older clients can read compatible columns alongside `TIMESTAMPTZ_NS` and how to check for a sequence without relying on its last value. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
+
+### Compatibility
+
+- The new functions and `origin` field need an updated MotherDuck extension for DuckDB 2.0.1. Existing version queries keep their columns. Pass `include_origin=True` to `md_list_flight_versions()` or `md_get_flight_version()` to append the source details. An explicit `columns=` list takes precedence. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
+
+### Verification
+
+- The [test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/50129048210) and [lint and type checks](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/50129048307) passed. Live MotherDuck checks used `DESCRIBE` to bind writes without changing Flights. Local tests covered usage aggregation and nested GitHub results. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.4...v2.0.1.5
 
 ## [2.0.1.4](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.3...v2.0.1.4) (2026-12-15)
 
