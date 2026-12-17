@@ -546,6 +546,17 @@ column names or positional rows such as `[(1,), (2,)]`. A bare string, bytes
 object or `None` is invalid as a row. A `TypeError` identifies the zero-based
 row index when a row has the wrong format.
 
+Each positional row must have at least one value. By default, use a
+consistent number of values across chunks, matching `columns` if supplied.
+Explicit DuckDB options such as `null_padding=True` still control how
+short rows load. For mappings, pass `columns` if the first row is empty.
+For header mode, use a non-empty column list or a non-empty first mapping.
+
+The helper preserves a leading U+FEFF character in the first field of each
+chunk. When clocks go back, it matches timestamps to writable columns,
+skipping generated columns. With a raw DuckDB connection, pass `columns`
+explicitly for tables with generated columns and ambiguous local times.
+
 `header="false"` and `header=False` both omit the header. With a custom
 escape character the writer quotes every field. If `allow_quoted_nulls=False`,
 quoted text matching `nullstr` stays text and Python `None` still loads as SQL

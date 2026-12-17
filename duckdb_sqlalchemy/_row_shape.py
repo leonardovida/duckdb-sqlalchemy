@@ -59,9 +59,16 @@ def rows_as_sequences(
     if isinstance(first, Mapping):
         if columns is None:
             columns = list(first)
+            if not columns:
+                raise ValueError(
+                    "copy_from_rows cannot infer columns from empty mapping row 0. "
+                    "Pass columns explicitly for sparse mappings."
+                )
             if not all(isinstance(key, str) for key in columns):
                 raise TypeError(
                     "copy_from_rows requires string column names in mapping row 0"
                 )
+        elif not columns:
+            raise ValueError("copy_from_rows requires non-empty columns for mappings")
         return _mapping_rows(all_rows, columns, strict), columns
     return _positional_rows(cast(Iterable[Sequence[Any]], all_rows)), columns

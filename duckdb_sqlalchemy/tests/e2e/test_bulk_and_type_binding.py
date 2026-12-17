@@ -16,6 +16,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Table,
+    exc,
     select,
     text,
 )
@@ -351,3 +352,176 @@ def test_copy_from_rows_rejects_malformed_rows_instead_of_writing_keys(
         with pytest.raises(TypeError, match=f"row {index}"):
             copy_from_rows(conn, "t", iter(bad_rows))
         assert conn.exec_driver_sql("SELECT count(*) FROM t").scalar_one() == 0
+
+
+@pytest.mark.parametrize("header", [False, True])
+@pytest.mark.parametrize("chunk_size", [0, 1, 2])
+def test_copy_from_rows_keeps_leading_unicode_at_chunk_boundaries(
+    db_path: Path, make_engine: EngineFactory, header: bool, chunk_size: int
+) -> None:
+    rows = [
+        ("\ufeffstart", 1),
+        ("\ufeff\ufeffsecond", 2),
+        ("\ufeff", 3),
+        ("mid\ufeffdle", 4),
+        ("\ufeffquoted,field", 5),
+        (None, 6),
+        ("", 7),
+    ]
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (label VARCHAR, id INT)")
+        copy_from_rows(
+            conn,
+            "t",
+            iter(rows),
+            columns=["label", "id"],
+            chunk_size=chunk_size,
+            include_header=header,
+        )
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT label, id FROM t ORDER BY id").all() == rows
+
+
+@pytest.mark.parametrize(
+    ("rows", "columns", "header", "message"),
+    [
+        ([(), ("later",)], None, False, "row 0"),
+        ([("first",), (), ("last",)], None, False, "row 1"),
+        ([{}, {"label": "later"}], None, False, "row 0"),
+        ([{"label": "first"}], [], False, "columns"),
+        ([("first",), ("second",)], [], True, "header mode requires columns"),
+        ([("first",), ("second", "")], ["label"], False, "row 1"),
+        ([("first",), ("second", "")], None, False, "row 1"),
+    ],
+)
+def test_copy_from_rows_rejects_lost_rows_and_values(
+    db_path: Path,
+    make_engine: EngineFactory,
+    rows: list,
+    columns: list[str] | None,
+    header: bool,
+    message: str,
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (label VARCHAR)")
+    with pytest.raises(ValueError, match=message):
+        with engine.begin() as conn:
+            copy_from_rows(
+                conn,
+                "t",
+                iter(rows),
+                columns=columns,
+                include_header=header,
+                chunk_size=1,
+            )
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM t").scalar_one() == 0
+
+
+def test_copy_from_rows_allows_explicit_sparse_rows_and_padding(
+    db_path: Path, make_engine: EngineFactory
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (id INT, label VARCHAR)")
+        copy_from_rows(conn, "t", [{}, {"id": 1}], columns=["id", "label"])
+        copy_from_rows(conn, "t", [(2, "text"), (3,)], null_padding=True)
+        assert conn.exec_driver_sql("SELECT * FROM t ORDER BY id NULLS LAST").all() == [
+            (1, None),
+            (2, "text"),
+            (3, None),
+            (None, None),
+        ]
+        copy_from_rows(
+            conn, "t", [(4, "keep"), (5, "extra", "field")], ignore_errors=True
+        )
+        assert conn.exec_driver_sql("SELECT * FROM t WHERE id >= 4").all() == [
+            (4, "keep")
+        ]
+
+
+def test_copy_from_rows_does_not_discard_extra_empty_last_field(
+    db_path: Path, make_engine: EngineFactory
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE t (label VARCHAR)")
+    with pytest.raises(exc.DBAPIError):
+        with engine.begin() as conn:
+            copy_from_rows(conn, "t", [("only", "")])
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM t").scalar_one() == 0
+
+
+def test_copy_from_rows_empty_last_field_with_generated_column(
+    db_path: Path, make_engine: EngineFactory
+) -> None:
+    with make_engine(db_path).begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE t (label VARCHAR, n INT GENERATED ALWAYS AS (length(label)), tail VARCHAR)"
+        )
+        copy_from_rows(conn, "t", [("ok", ""), ("more", "")], chunk_size=1)
+        assert conn.exec_driver_sql("SELECT * FROM t ORDER BY n").all() == [
+            ("ok", 2, ""),
+            ("more", 4, ""),
+        ]
+
+
+@pytest.mark.parametrize("arrow", [False, True])
+@pytest.mark.parametrize("table_object", [False, True])
+def test_copy_from_rows_skips_generated_columns_when_matching_folded_times(
+    db_path: Path, make_engine: EngineFactory, arrow: bool, table_object: bool
+) -> None:
+    engine = make_engine(db_path, execution_options={"duckdb_arrow": arrow})
+    instants = [
+        datetime.datetime(2024, 11, 3, hour, 30, tzinfo=datetime.timezone.utc)
+        for hour in (5, 6)
+    ]
+    with engine.begin() as conn:
+        conn.exec_driver_sql("SET TimeZone = 'America/New_York'")
+        conn.exec_driver_sql("CREATE SCHEMA physical")
+        conn.exec_driver_sql(
+            "CREATE TABLE physical.events (id INT, generated_id INT GENERATED ALWAYS AS (id + 1), "
+            "instant TIMESTAMPTZ, wall_time TIMESTAMP)"
+        )
+        for i, instant in enumerate(instants):
+            conn.exec_driver_sql(
+                "INSERT INTO physical.events VALUES ($1, $2, $2)", (i, instant)
+            )
+        target = "physical.events"
+        if table_object:
+            conn.execution_options(schema_translate_map={"logical": "physical"})
+            target = Table("events", MetaData(), schema="logical")
+        copy_from_rows(
+            conn,
+            target,
+            [(i + 10, value, value) for i, value in enumerate(instants)],
+            chunk_size=1,
+        )
+        conn.exec_driver_sql("SET TimeZone = 'UTC'")
+        rows = list(
+            conn.exec_driver_sql(
+                "SELECT instant, wall_time FROM physical.events ORDER BY id"
+            )
+        )
+        assert rows[2:] == rows[:2]
+        assert [row[0] for row in rows[2:]] == instants
+
+
+def test_copy_from_rows_raw_connection_requires_unambiguous_time_columns(
+    db_path: Path,
+) -> None:
+    import duckdb
+
+    instant = datetime.datetime(2024, 11, 3, 5, 30, tzinfo=datetime.timezone.utc)
+    with duckdb.connect(str(db_path)) as conn:
+        conn.execute("SET TimeZone = 'America/New_York'")
+        conn.execute(
+            "CREATE TABLE t (id INT, g INT GENERATED ALWAYS AS (id + 1), ts TIMESTAMPTZ)"
+        )
+        with pytest.raises(ValueError, match="Pass columns explicitly"):
+            copy_from_rows(conn, "t", [(1, instant)])
+        copy_from_rows(conn, "t", [(2, instant)], columns=["id", "ts"])
+        conn.execute("SET TimeZone = 'UTC'")
+        assert conn.execute("SELECT id, ts FROM t").fetchall() == [(2, instant)]
