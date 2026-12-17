@@ -18,6 +18,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **Bulk inserts**. Check prior loads at or above `duckdb_copy_threshold` if an `Insert.from_select()` parameter shared a name with a target column or an execution listener changed the SQL or rows. The bulk optimization could bypass the source query or ignore those changes, writing incorrect rows or writing to the wrong table. The dialect now runs the original SELECT or replacement SQL and respects the final parameter sets. These cases may take longer. Set the threshold to zero as a workaround on older versions.
+
 - **Cached percentages and seeds**. Repeated `fetch(..., percent=True)` and `tablesample()` queries can now return different rows. Previously they could silently reuse the first percentage, offset or seed for the same statement shape. Re-run affected reports or samples with their intended values. The compiler now defers constants to execution, so use `literal_binds=True` when inspecting SQL with fixed values.
 
 ## [2.0.1.5](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.4...v2.0.1.5) (2026-12-17)

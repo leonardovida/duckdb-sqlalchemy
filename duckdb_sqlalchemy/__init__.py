@@ -4092,6 +4092,10 @@ class Dialect(PGDialect_psycopg2):
         table = getattr(stmt, "table", None)
         if table is None:
             return None
+        # A SELECT bind can share a name with a target column without being
+        # its value. The SELECT also controls how many rows each set inserts.
+        if getattr(stmt, "select", None) is not None:
+            return None
         if getattr(stmt, "_post_values_clause", None) is not None:
             return None
         # The register path replaces VALUES with a column projection. Explicit
@@ -4223,9 +4227,14 @@ class Dialect(PGDialect_psycopg2):
         data = self._build_bulk_insert_data(context, parameters, columns)
         if data is None:
             return False
-        # Reuse the conversion in do_executemany; if conversion is unsafe,
-        # retain the normal batched VALUES path.
-        context._duckdb_bulk_data = data
+        # Cursor and dialect listeners run after this decision. They can
+        # replace values or mutate them in place, so identity alone can't
+        # establish that this preflight conversion is still current.
+        if not (
+            context.root_connection.dispatch.before_cursor_execute
+            or context.dialect.dispatch.do_executemany
+        ):
+            context._duckdb_bulk_data = data
         return True
 
     def _bulk_insert_via_register(
@@ -4325,6 +4334,9 @@ class Dialect(PGDialect_psycopg2):
         if (
             context is not None
             and getattr(context, "isinsert", False)
+            # A cursor event can redirect or rewrite the statement. In that
+            # case execute its SQL verbatim instead of rebuilding the INSERT.
+            and statement == context.statement
             and parameters
             and isinstance(parameters, (list, tuple))
         ):

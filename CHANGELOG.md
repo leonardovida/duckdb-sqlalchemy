@@ -8,6 +8,8 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Preserve the projection, filters and destination of `Insert.from_select()` across bulk insert thresholds. Large inserts now honor changes to SQL and parameters made by cursor and dialect event listeners.
+
 - Use the current percentage, offset and sample seed on each execution of cached `fetch(..., percent=True)` and `tablesample()` queries. Previously a cache hit could return the first query's selection.
 
 ## [2.0.1.5](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.4...v2.0.1.5) (2026-12-17)
