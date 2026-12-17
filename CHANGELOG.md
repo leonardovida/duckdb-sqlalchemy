@@ -8,6 +8,9 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+- Preserve leading U+FEFF characters across CSV chunks and reject empty or inconsistent row shapes that could lose data. Explicit padding and error-handling options still support variable widths.
+- Match ambiguous timestamps to writable columns in `copy_from_rows()` so generated columns cannot shift a repeated hour to the wrong instant.
+
 - Preserve the projection, filters and destination of `Insert.from_select()` across bulk insert thresholds. Large inserts now honor changes to SQL and parameters made by cursor and dialect event listeners.
 
 - Use the current percentage, offset and sample seed on each execution of cached `fetch(..., percent=True)` and `tablesample()` queries. Previously a cache hit could return the first query's selection.

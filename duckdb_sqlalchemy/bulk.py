@@ -18,7 +18,7 @@ from typing import (
     cast,
 )
 
-from sqlalchemy import literal_column, select, text, util
+from sqlalchemy import DateTime, inspect, literal_column, select, text, util
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.elements import ClauseElement
 from sqlalchemy.sql.expression import Executable
@@ -27,6 +27,7 @@ from sqlalchemy.sql.selectable import CompoundSelect, FromClause, Select
 from sqlalchemy.sql.visitors import InternalTraversal
 
 from ._row_shape import rows_as_sequences
+from ._supports import duckdb_version
 from ._validation import (
     validate_dotted_identifier,
     validate_identifier,
@@ -379,6 +380,18 @@ def _timestamptz_columns(
     connection: Any, table: TableLike, columns: Optional[Sequence[str]]
 ) -> Sequence[bool]:
     """Whether each CSV column of ``table`` is a TIMESTAMPTZ column."""
+    if not columns and hasattr(connection, "dialect"):
+        # COPY omits generated columns, whereas DESCRIBE SELECT * includes
+        # them. Reflect the physical target, including schema translation.
+        if hasattr(table, "name"):
+            schema, name = _effective_schema(connection, table), table.name
+        else:
+            schema, _, name = _format_table(connection, table).rpartition(".")
+        return [
+            isinstance(column["type"], DateTime) and column["type"].timezone
+            for column in inspect(connection).get_columns(name, schema=schema or None)
+            if not column.get("computed")
+        ]
     selected = _format_columns(connection, columns).strip()[1:-1] or "*"
     # DESCRIBE reports declared types. A result description does not tell
     # TIMESTAMP from TIMESTAMPTZ on DuckDB before 1.4.
@@ -397,6 +410,25 @@ def _timestamptz_columns(
     ]
 
 
+def _check_implicit_width(
+    connection: Any, table: TableLike, fields: Sequence[Any]
+) -> None:
+    # DuckDB 1.x silently accepts an extra empty last field. Check the
+    # implicit writable column count once in this ambiguous case. SELECT *
+    # includes generated columns, while INSERT and COPY both omit them.
+    if (
+        duckdb_version.major == 1
+        and len(fields) > 1
+        and isinstance(fields[-1], str)
+        and fields[-1] == ""
+    ):
+        target = _format_table(connection, table)
+        values = ", ".join(["NULL"] * len(fields))
+        _execute_sql(
+            connection, f"EXPLAIN INSERT INTO {target} VALUES ({values})"
+        ).fetchall()
+
+
 def _copy_rows_as_csv_chunks(
     connection: Any,
     table: TableLike,
@@ -410,8 +442,10 @@ def _copy_rows_as_csv_chunks(
     null_marker: str,
 ) -> None:
     def open_writer() -> Tuple[Any, Any, int]:
+        # DuckDB consumes a leading UTF-8 signature on each file. Give it
+        # one of its own so a U+FEFF in the first field survives every chunk.
         tmp = tempfile.NamedTemporaryFile(
-            "w", newline="", suffix=".csv", delete=False, encoding="utf-8"
+            "w", newline="", suffix=".csv", delete=False, encoding="utf-8-sig"
         )
         try:
             writer = csv.writer(tmp, **writer_options)
@@ -479,8 +513,36 @@ def _copy_rows_as_csv_chunks(
                 return local.isoformat(" ")
         return local.replace(tzinfo=None).isoformat(" ")
 
+    # Keep DuckDB's explicit ragged-row and error-handling modes in charge.
+    strict_mode = copy_options.get("strict_mode")
+    check_width = (strict_mode is None or util.asbool(strict_mode)) and not any(
+        util.asbool(copy_options.get(key, False))
+        for key in ("null_padding", "ignore_errors", "store_rejects")
+    )
+    width = len(columns) if columns else None
     try:
-        for row in rows:
+        for row_index, row in enumerate(rows):
+            fields = [
+                _csv_value(value, null_marker, aware_datetime, index)
+                for index, value in enumerate(row)
+            ]
+            if not fields:
+                raise ValueError(f"copy_from_rows row {row_index} has no values")
+            if check_width:
+                if width is None:
+                    width = len(fields)
+                    _check_implicit_width(connection, table, fields)
+                elif len(fields) != width:
+                    raise ValueError(
+                        f"copy_from_rows row {row_index} has {len(fields)} values, "
+                        f"expected {width}"
+                    )
+                if tz_columns is not None and len(tz_columns) != width:
+                    raise ValueError(
+                        "copy_from_rows cannot match ambiguous timestamps to writable "
+                        "columns. Pass columns explicitly."
+                    )
+
             if tmp is None or writer is None:
                 tmp, writer, count = open_writer()
             elif chunk_size and count >= chunk_size:
@@ -490,12 +552,7 @@ def _copy_rows_as_csv_chunks(
                 flush_chunk(current_tmp)
                 tmp, writer, count = open_writer()
 
-            writer.writerow(
-                [
-                    _csv_value(value, null_marker, aware_datetime, index)
-                    for index, value in enumerate(row)
-                ]
-            )
+            writer.writerow(fields)
             count += 1
 
         if tmp is not None and count:
@@ -640,7 +697,7 @@ def copy_from_rows(
     copy_options = {"header": header, **copy_options}
 
     chunked_rows, columns = rows_as_sequences(first, iterator, columns, strict=strict)
-    if header and columns is None:
+    if header and not columns:
         raise ValueError(
             "copy_from_rows header mode requires columns for sequence rows"
         )
