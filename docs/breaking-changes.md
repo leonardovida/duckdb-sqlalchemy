@@ -18,8 +18,10 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
-- **Flight names**. Calls such as `md_create_flight(name="daily", source_code="print(1)")` previously raised `TypeError` before reaching DuckDB. They now bind `name` as a value, including names forwarded from legacy `job_name=` arguments. Review any fallback that caught that error. With `table_function`, pass the SQL function name positionally to bind a separate `name=` argument.
-- **GitHub Flights and usage**. The [GitHub helpers](olap.html#flights-from-github) and [per-run usage](olap.html#flight-usage) need an updated MotherDuck extension for DuckDB 2.0.1. Existing Flight version projections stay unchanged. Set `include_origin=True` on `md_list_flight_versions` or `md_get_flight_version` to append `origin`, or include it in your explicit `columns=` list.
+## [2.0.1.5](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.4...v2.0.1.5) (2026-12-17)
+
+- **Flight names**. Calls such as `md_create_flight(name="daily", source_code="print(1)")` previously raised `TypeError` before reaching DuckDB. They now bind `name` as a value, including names forwarded from legacy `job_name=` arguments. Review any fallback that caught that error. With `table_function`, pass the SQL function name positionally to bind a separate `name=` argument. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
+- **GitHub Flights and usage**. The [GitHub helpers](olap.html#flights-from-github) and [per-run usage](olap.html#flight-usage) need an updated MotherDuck extension for DuckDB 2.0.1. Existing Flight version projections stay unchanged. Set `include_origin=True` on `md_list_flight_versions` or `md_get_flight_version` to append `origin`, or include it in your explicit `columns=` list. [#256](https://github.com/leonardovida/duckdb-sqlalchemy/pull/256)
 
 ## [2.0.1.4](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.3...v2.0.1.4) (2026-12-15)
 

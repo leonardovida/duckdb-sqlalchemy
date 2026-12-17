@@ -194,7 +194,7 @@ else:
 try:
     __version__ = package_version("duckdb-sqlalchemy")
 except PackageNotFoundError:  # pragma: no cover - source tree import fallback
-    __version__ = "2.0.1.4"
+    __version__ = "2.0.1.5"
 sqlalchemy_version = sqlalchemy.__version__
 
 if TYPE_CHECKING or SQLALCHEMY_2:
