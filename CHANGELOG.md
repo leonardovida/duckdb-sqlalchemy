@@ -8,12 +8,32 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
-- Preserve leading U+FEFF characters across CSV chunks and reject empty or inconsistent row shapes that could lose data. Explicit padding and error-handling options still support variable widths.
-- Match ambiguous timestamps to writable columns in `copy_from_rows()` so generated columns cannot shift a repeated hour to the wrong instant.
+## [2.0.1.6](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.5...v2.0.1.6) (2026-12-18)
 
-- Preserve the projection, filters and destination of `Insert.from_select()` across bulk insert thresholds. Large inserts now honor changes to SQL and parameters made by cursor and dialect event listeners.
+### Highlights
 
-- Use the current percentage, offset and sample seed on each execution of cached `fetch(..., percent=True)` and `tablesample()` queries. Previously a cache hit could return the first query's selection.
+- Upgrade if you use bulk inserts, stream rows through CSV or reuse percentage queries. Earlier versions could write incorrect rows or return a stale sample. Review [which prior results to check](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html). [#259](https://github.com/leonardovida/duckdb-sqlalchemy/pull/259) · [#260](https://github.com/leonardovida/duckdb-sqlalchemy/pull/260) · [#258](https://github.com/leonardovida/duckdb-sqlalchemy/pull/258)
+
+### Bug Fixes
+
+- Large `Insert.from_select()` batches preserve the source query's filters, expressions and target columns. A bind name matching a table column could previously bypass the SELECT. Bulk inserts also honor SQL and parameter changes made by execution listeners. [#259](https://github.com/leonardovida/duckdb-sqlalchemy/pull/259)
+- `copy_from_rows()` preserves leading U+FEFF characters at chunk boundaries and rejects malformed rows that could silently lose data. On SQLAlchemy connections it skips generated columns when matching timestamps, keeping both instants of a repeated local hour distinct. [#260](https://github.com/leonardovida/duckdb-sqlalchemy/pull/260)
+- Cached `fetch(..., percent=True)` and `tablesample()` statements use the current percentage, offset and seed on every execution. Rerun reports that varied those inputs. [#258](https://github.com/leonardovida/duckdb-sqlalchemy/pull/258)
+
+### Tooling and Release
+
+- The SQLAlchemy 1.4 CI jobs now check that bulk inserts preserve source queries and listener changes. [#259](https://github.com/leonardovida/duckdb-sqlalchemy/pull/259)
+
+### Compatibility
+
+- Empty rows, empty mapping or header column lists and inconsistent widths can now raise `ValueError`. Pass `columns` for sparse mappings and `null_padding=True` for intentional short rows. With a raw DuckDB connection, list the writable columns explicitly for ambiguous timestamps in tables with generated columns. [#260](https://github.com/leonardovida/duckdb-sqlalchemy/pull/260)
+- Bulk inserts with execution listeners may repeat conversion or use ordinary execution. Compiling an uncached query can take longer. Python, SQLAlchemy and DuckDB requirements are unchanged. [#259](https://github.com/leonardovida/duckdb-sqlalchemy/pull/259) · [#258](https://github.com/leonardovida/duckdb-sqlalchemy/pull/258)
+
+### Verification
+
+- The [combined test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/50180526775) passed all 40 jobs, including upstream SQLAlchemy, Quack, Superset and distribution tests. [Lint and type checks](https://github.com/leonardovida/duckdb-sqlalchemy/actions/runs/50180526767) also passed. [#260](https://github.com/leonardovida/duckdb-sqlalchemy/pull/260)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.5...v2.0.1.6
 
 ## [2.0.1.5](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.4...v2.0.1.5) (2026-12-17)
 
