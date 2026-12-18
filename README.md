@@ -1,26 +1,36 @@
-# duckdb-sqlalchemy
+<div align="center">
+
+# DuckDB SQLAlchemy
+
+**SQLAlchemy for DuckDB and MotherDuck**
 
 [![PyPI version](https://img.shields.io/pypi/v/duckdb-sqlalchemy)](https://pypi.org/project/duckdb-sqlalchemy/)
+[![Test matrix](https://img.shields.io/github/actions/workflow/status/leonardovida/duckdb-sqlalchemy/pythonapp.yaml?branch=main&label=tests)](https://github.com/leonardovida/duckdb-sqlalchemy/actions/workflows/pythonapp.yaml)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/LICENSE.txt)
 [![Python versions](https://img.shields.io/pypi/pyversions/duckdb-sqlalchemy)](https://pypi.org/project/duckdb-sqlalchemy/)
-[![Test matrix](https://github.com/leonardovida/duckdb-sqlalchemy/actions/workflows/pythonapp.yaml/badge.svg?branch=main)](https://github.com/leonardovida/duckdb-sqlalchemy/actions/workflows/pythonapp.yaml)
 
-**Use DuckDB with SQLAlchemy Core and the ORM.** This Python dialect gives
-`create_engine()` a `duckdb://` URL. Query a local file, map tables to Python
-classes, read Parquet with `select()`, or connect to MotherDuck.
-
-[Documentation](https://leonardovida.github.io/duckdb-sqlalchemy/) ·
-[Choose a driver](https://leonardovida.github.io/duckdb-sqlalchemy/overview.html) ·
+[Docs](https://leonardovida.github.io/duckdb-sqlalchemy/) ·
 [Examples](https://github.com/leonardovida/duckdb-sqlalchemy/tree/main/examples) ·
-[Release notes](https://github.com/leonardovida/duckdb-sqlalchemy/releases)
+[Migration guide](https://leonardovida.github.io/duckdb-sqlalchemy/migration-from-duckdb-engine.html) ·
+[Releases](https://github.com/leonardovida/duckdb-sqlalchemy/releases)
 
-## Create a DuckDB engine
+</div>
+
+The `duckdb-sqlalchemy` dialect adds `duckdb://` support to `create_engine()`.
+Query Parquet files with SQLAlchemy Core, map tables to Python classes with
+the ORM, and manage schema changes with Alembic.
+
+## Installation
+
+DuckDB and SQLAlchemy are installed automatically.
 
 ```sh
 python -m pip install duckdb-sqlalchemy
 ```
 
-DuckDB and SQLAlchemy come with the package. Run this in the same Python environment.
-It needs no server, credentials, or input files.
+## Create a DuckDB engine
+
+Use an in-memory database to run a query without a server, credentials, or input files.
 
 ```python
 from sqlalchemy import create_engine, text
