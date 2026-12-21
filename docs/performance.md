@@ -25,12 +25,18 @@ production settings.
 SQLAlchemy's normal insert path handles bound parameters, defaults, expressions,
 type decorators and RETURNING. For eligible multi-row inserts the dialect
 registers Arrow data (or pandas as a fallback), then executes one
-`INSERT ... SELECT`. The default `duckdb_copy_threshold` is 10000.
+`INSERT ... SELECT`. The default `duckdb_copy_threshold` is 1000, the size of
+one SQLAlchemy `insertmanyvalues` page. No option is needed to use it:
 
 ```python
 with engine.begin() as conn:
-    conn.execution_options(duckdb_copy_threshold=10000).execute(table.insert(), rows)
+    conn.execute(table.insert(), rows)
 ```
+
+Install `duckdb-sqlalchemy[arrow]` or `[pandas]` to enable this path. Without
+either library every batch uses the ordinary path. On an Apple laptop with
+DuckDB 2.0.1, 5,000 three-column rows took about 6 ms this way and 64 ms as
+pages of VALUES. [Measure your own workload](#reproduce-timings-and-memory).
 
 Set the threshold to 0 to use the ordinary path. The dialect normally
 prepares the conversion once and reuses it. If a `before_cursor_execute` or

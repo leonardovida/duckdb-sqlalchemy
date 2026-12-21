@@ -27,39 +27,12 @@ body:
       render: python
     validations:
       required: true
-  - type: input
-    id: duckdb_sqlalchemy_version
+  - type: textarea
+    id: environment
     attributes:
-      label: duckdb-sqlalchemy version
-      description: e.g. 0.18.0
-    validations:
-      required: true
-  - type: input
-    id: duckdb_version
-    attributes:
-      label: DuckDB version
-      description: e.g. 1.4.3
-    validations:
-      required: true
-  - type: input
-    id: sqlalchemy_version
-    attributes:
-      label: SQLAlchemy version
-      description: e.g. 2.0.45
-    validations:
-      required: true
-  - type: input
-    id: python_version
-    attributes:
-      label: Python version
-      description: e.g. 3.13.1
-    validations:
-      required: true
-  - type: input
-    id: os
-    attributes:
-      label: OS and architecture
-      description: e.g. macOS 15.2 (arm64), Ubuntu 24.04 (x86_64)
+      label: Environment
+      description: Paste the output of `python -m duckdb_sqlalchemy`. It never contains a token. On 2.0.1.6 and older, list the duckdb-sqlalchemy, DuckDB, SQLAlchemy and Python versions and the operating system.
+      render: shell
     validations:
       required: true
   - type: textarea

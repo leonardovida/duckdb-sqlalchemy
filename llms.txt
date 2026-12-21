@@ -15,6 +15,8 @@ with engine.connect() as conn:
     assert conn.scalar(text("SELECT 42")) == 42
 ```
 
+Run `python -m duckdb_sqlalchemy --json` to check versions, the engine and a conflicting `duckdb-engine` install. It exits with 1 on a problem and never prints a token. Every public helper has a docstring that lists its parameters, for example `help(duckdb_sqlalchemy.md_create_flight)`.
+
 For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb:///shop.duckdb` for a file that persists between runs.
 
 ## Choose a driver and workflow
@@ -32,6 +34,7 @@ For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb
 - URLs: `duckdb:///:memory:`, `duckdb:///relative/file.duckdb`, `duckdb:////absolute/file.duckdb`, `duckdb:///md:my_db` (MotherDuck). For these URLs a host, port, user or password raises `ArgumentError`.
 - [Proxied Quack access](https://leonardovida.github.io/duckdb-sqlalchemy/connection-urls.html#quack-remotes) uses `duckdb+quack://:token@host:port/catalog`, DuckDB 2.0+, Python 3.11+ and NullPool by default. Use `URL.create` and TLS. Check server parameter logging. Leave `duckdb_arrow` disabled in proxied sessions.
 - For non-proxied Quack access, use [`ATTACH` with a regular `duckdb://` engine](https://leonardovida.github.io/duckdb-sqlalchemy/olap.html#attach-for-multi-database-analytics) without `CONNECT` to join local and remote tables.
+- `?read_only=true` opens a file read-only and does not create a missing one. All connections to one file in a process need the same settings. Call `engine.dispose()` before reopening it with others.
 - DuckDB settings go in the URL query (`?threads=4`) or `connect_args={"config": {...}}`. The URL wins.
 - MotherDuck reads the token from the `MOTHERDUCK_TOKEN` (or `motherduck_token`) environment variable. Do not put tokens in URLs that are logged.
 - Default pools: `SingletonThreadPool` for `:memory:` (one private database per thread), `QueuePool` for files and named `:memory:name` databases (shared across the process), `NullPool` for MotherDuck. Override with `poolclass=`.
@@ -40,9 +43,9 @@ For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb
 
 ## Public API
 
-- `duckdb_sqlalchemy.URL(database=..., **config)` and `MotherDuckURL(database="md:...", **params)` build URLs.
+- `duckdb_sqlalchemy.URL(database=..., **config)` (a string or `pathlib.Path`) and `MotherDuckURL(database="md:...", **params)` build URLs.
 - `create_motherduck_engine(database="md:...", ...)` and `create_engine_from_paths([...])` build engines.
-- Table functions: `read_parquet`, `read_csv`, `read_csv_auto`, `table_function(name, *args, columns=...)`.
+- Table functions: `read_parquet`, `read_csv`, `read_csv_auto`, `table_function(name, *args, columns=...)`. Pass `columns=[...]` to use `.c.<name>`. Without it use `select(text("*")).select_from(read_parquet(path))`.
 - Bulk helpers: `copy_from_parquet`, `copy_from_csv`, `copy_from_rows`, `copy_to_parquet`, `insert_from_arrow`.
 - `checkpoint(connection)` runs CHECKPOINT with the commits it needs.
 - Types in `duckdb_sqlalchemy.datatypes`: `Struct`, `Map`, `Union`, `FixedArray`, `HugeInteger`, `UBigInteger` and other DuckDB integer types.
@@ -52,7 +55,7 @@ For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb
 ## Execution options
 
 - `duckdb_arrow=True`: SELECT results as Arrow (`result.arrow`, `result.all()`, or streaming `result.batches()`). Supports `with ... as result:`.
-- `duckdb_copy_threshold` (default 10000) sets the minimum row count for eligible bulk inserts through Arrow or pandas. `0` disables it.
+- `duckdb_copy_threshold` (default 1000) sets the minimum row count for eligible bulk inserts through Arrow or pandas. `0` disables it.
 - `duckdb_arraysize`: rows per `fetchmany()` with `stream_results=True`.
 - `duckdb_retry_on_transient`, `duckdb_retry_count`, `duckdb_retry_backoff`: opt-in retries for idempotent statements.
 - `create_engine(..., exact_decimal_division=True)`: exact DECIMAL division.
@@ -61,6 +64,10 @@ For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb
 
 - DuckDB has no SAVEPOINT, so `begin_nested()` raises. `with_for_update()` is ignored.
 - DuckDB cannot add UNIQUE, FOREIGN KEY or CHECK constraints to an existing table. Alembic batch mode recreates the table.
+- Foreign keys have no `ON DELETE` or `ON UPDATE` actions, and a parent cannot be deleted in the transaction that deletes its children. Commit the child deletes first, or keep the constraint off DuckDB with [`ForeignKeyConstraint(...).ddl_if(dialect="postgresql")`](https://leonardovida.github.io/duckdb-sqlalchemy/orm.html#foreign-keys).
+- Partial indexes, `postgresql_using` and SERIAL are not supported. PostgreSQL `JSONB` columns become `JSON`.
+- On a write conflict (`Conflict on update!`), roll back and rerun the whole transaction.
+- On Python 3.11+, common DuckDB errors carry a hint in `exc.orig.__notes__`.
 - `result.rowcount` reports rows changed by Core INSERT, UPDATE, DELETE and MERGE (including returned row count with `.returning()`). It is -1 for `text()` `RETURNING` and for `executemany`.
 - `regexp_match` compiles to `regexp_matches()`, a substring match.
 - Reflection without a schema covers the current database and schema. Pass `schema="db.schema"` for an attached database.

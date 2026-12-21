@@ -173,11 +173,6 @@ class Dialect(ReflectionDialect):
         self._backslash_escapes = False
         self._capabilities = get_capabilities(duckdb.__version__)
 
-    @classmethod
-    def load_provisioning(cls) -> None:
-        # The dialect lives in a package __init__, unlike built-in dialects.
-        from . import provision  # noqa: F401
-
     def initialize(self, connection: "Connection") -> None:
         _register_alembic_support()
         DefaultDialect.initialize(self, connection)

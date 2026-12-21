@@ -85,6 +85,58 @@ A table listing covers the current database and schema. For an attached catalog,
 pass `schema="analytics.main"` to `Table` or `get_table_names()`. Refresh the
 inspector after DDL. See [reflection rules](types-and-caveats.html#reflection).
 
+## Foreign keys
+
+DuckDB enforces foreign keys but differs from PostgreSQL in three ways:
+
+- `ON DELETE` and `ON UPDATE` actions do not exist. `ondelete="CASCADE"` makes
+  `create_all()` fail with a parser error.
+- A parent row cannot be deleted in the transaction that deletes its children.
+  ORM cascades such as `cascade="all, delete-orphan"` raise `IntegrityError`.
+- Updating a unique, primary key or list column of a parent row that still has
+  children raises `IntegrityError`. Other columns update normally.
+
+To keep the constraint, delete the children and commit, then delete the parent.
+To use ORM cascades, leave the constraint out of the DuckDB schema. SQLAlchemy
+still uses it for joins and relationships, and PostgreSQL still enforces it.
+
+```python
+from sqlalchemy import ForeignKeyConstraint, create_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+
+
+class ShopBase(DeclarativeBase):
+    pass
+
+
+class Cart(ShopBase):
+    __tablename__ = "carts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    items: Mapped[list["Item"]] = relationship(cascade="all, delete-orphan")
+
+
+class Item(ShopBase):
+    __tablename__ = "items"
+    __table_args__ = (
+        ForeignKeyConstraint(["cart_id"], ["carts.id"], ondelete="CASCADE").ddl_if(
+            dialect="postgresql"
+        ),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cart_id: Mapped[int]
+
+
+shop = create_engine("duckdb:///:memory:")
+ShopBase.metadata.create_all(shop)
+with Session(shop) as session:
+    cart = Cart(items=[Item(), Item()])
+    session.add(cart)
+    session.commit()
+    session.delete(cart)  # deletes both items first
+    session.commit()
+    assert session.query(Item).count() == 0
+```
+
 ## Before using an existing model
 
 - If the application owns its IDs, use `autoincrement=False` and supply each ID.

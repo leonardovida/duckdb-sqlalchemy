@@ -726,7 +726,7 @@ def create_engine_from_paths(
     if len({url.drivername for url in urls}) != 1:
         raise ValueError("all paths must use the same drivername")
 
-    from . import Dialect  # avoid import cycle
+    from ._dialect import Dialect  # avoid import cycle
 
     connect_params = []
     contexts = set()

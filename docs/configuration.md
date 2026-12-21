@@ -7,7 +7,7 @@ description: Set memory limits, threads, read-only mode and connection pools. Lo
 # Configure DuckDB SQLAlchemy engines
 
 Pass DuckDB settings through `connect_args["config"]` or URL query parameters.
-Use `read_only` as a top-level connect argument, choose a pool deliberately for
+Set `read_only` in the URL or as a connect argument, choose a pool deliberately for
 in-memory databases, and keep MotherDuck routing options on MotherDuck URLs.
 
 ## Choose a configuration method
@@ -47,12 +47,17 @@ engine = create_engine("duckdb:///analytics.db?threads=4&memory_limit=1GB")
 If you supply a setting in both the URL and `connect_args["config"]`, the URL value wins.
 This includes MotherDuck routing parameters such as `session_name` and `attach_mode`.
 
-`read_only` is a top-level connect argument (not a `SET` option), so pass it in
-`connect_args`:
+Open an existing file read-only from the URL or from `connect_args`. A missing
+file then raises an error instead of being created. If both are set,
+`connect_args={"read_only": ...}` wins:
 
 ```python
+engine = create_engine("duckdb:///analytics.db?read_only=true")
 engine = create_engine("duckdb:///analytics.db", connect_args={"read_only": True})
 ```
+
+Every connection to one file in a process must use the same settings. See
+[different configuration errors](troubleshooting.html#the-file-is-open-with-a-different-configuration).
 
 ## Validation and error behavior
 
@@ -73,7 +78,7 @@ DuckDB can auto-install and auto-load extensions. You can preload extensions dur
 engine = create_engine(
     "duckdb:///:memory:",
     connect_args={
-        "preload_extensions": ["https"],
+        "preload_extensions": ["httpfs"],
         "config": {"s3_region": "ap-southeast-1"},
     },
 )

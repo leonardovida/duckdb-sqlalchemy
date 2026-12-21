@@ -79,7 +79,7 @@ DuckDB-specific execution options are available on connections and statements:
 ```python
 with engine.connect().execution_options(
     duckdb_arrow=True,
-    duckdb_copy_threshold=10000,
+    duckdb_copy_threshold=5000,
     insertmanyvalues_page_size=1000,
 ) as conn:
     conn.execute(stmt)
@@ -88,7 +88,7 @@ with engine.connect().execution_options(
 | Option | Default | Effect | Guide |
 | --- | --- | --- | --- |
 | `duckdb_arrow` | `False` | SELECT results are Arrow tables (`result.arrow`, `result.all()`) or bounded batch readers (`result.batches()`). Requires `pyarrow`. | [Arrow results](olap.html#arrow-results) |
-| `duckdb_copy_threshold` | `10000` | Row count at which an `executemany` INSERT loads through a registered Arrow table (pandas as a fallback) and one `INSERT ... SELECT`. `0` disables it. | [Ordinary and bulk inserts](performance.html#ordinary-and-bulk-inserts) |
+| `duckdb_copy_threshold` | `1000` | Row count at which an `executemany` INSERT loads through a registered Arrow table (pandas as a fallback) and one `INSERT ... SELECT`. `0` disables it. | [Ordinary and bulk inserts](performance.html#ordinary-and-bulk-inserts) |
 | `insertmanyvalues_page_size` | `1000` | SQLAlchemy's batch size for multi-row VALUES inserts below the copy threshold. | |
 | `duckdb_arraysize` (or `arraysize`) | `1` | Rows `fetchmany()` returns without a size, for `stream_results` workloads. | [Streaming reads](olap.html#streaming-reads) |
 | `duckdb_retry_on_transient` | `False` | Retries an idempotent statement once after a transient error. | [Transient retry](motherduck.html#transient-retry-opt-in) |
@@ -123,9 +123,10 @@ report the exact number of returned rows, while `text()` statements with
 `RETURNING` report `-1`, as do statements executed through DuckDB's
 `executemany()` (batched UPDATE and DELETE, and `text()` INSERTs). A Core `insert()` with several parameter sets is
 counted in full when it fits in one `insertmanyvalues_page_size` page (1000
-rows by default) or uses the register fast path (`duckdb_copy_threshold`, 10,000
-rows by default). Between those sizes it runs in pages and `rowcount` reports
-the last page only. A `text()` INSERT, UPDATE, DELETE or MERGE without
+rows by default) or uses the register fast path (`duckdb_copy_threshold`, also
+1000 rows by default). A larger batch that
+[declines the fast path](performance.html#ordinary-and-bulk-inserts) runs in
+pages, and `rowcount` reports the last page only. A `text()` INSERT, UPDATE, DELETE or MERGE without
 RETURNING also returns DuckDB's one-row `Count` result, which `result.arrow`
 returns as a BIGINT `Count` column with `duckdb_arrow=True`.
 `column.regexp_match(pattern)` compiles to
@@ -250,6 +251,10 @@ DuckDB does not support these, so the statements SQLAlchemy emits for them fail:
 - adding or dropping UNIQUE, FOREIGN KEY, or CHECK constraints on an existing
   table (`ALTER TABLE ... ADD CONSTRAINT`); see
   [Alembic integration](alembic.html) for a batch-mode workaround
+- `ON DELETE` and `ON UPDATE` actions, and deleting a parent row in the same
+  transaction as its children. See [foreign keys](orm.html#foreign-keys)
+- partial indexes (`postgresql_where=`) and PostgreSQL index types
+  (`postgresql_using=`). Plain and unique indexes work
 
 ## Statements the dialect adapts
 

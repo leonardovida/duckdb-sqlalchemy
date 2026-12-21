@@ -8,6 +8,34 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+### Highlights
+
+- Eligible inserts of 1,000 to 9,999 rows are several times faster by default. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- `python -m duckdb_sqlalchemy` reports the environment and checks the engine. Common DuckDB errors explain the fix and link to the matching guide. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+
+### Features
+
+- `python -m duckdb_sqlalchemy` prints package versions, checks `duckdb://` and detects a conflicting `duckdb-engine` install. `--json` serves scripts and coding agents. The output never contains a token. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- On Python 3.11 and newer, errors about SERIAL, foreign keys, file locks, mismatched settings, write conflicts, thread-private `:memory:` databases and table functions carry a hint. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- `URL()` and `create_engine_from_paths()` accept `pathlib.Path` objects. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- The package and its public helpers have docstrings. Each `md_*` helper lists its SQL parameters. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+
+### Bug Fixes
+
+- `?read_only=true` in a file URL opens the file read-only. It previously created a missing file and then raised an error. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- Tables in user schemas whose names start with `pg_` can be reflected. They previously raised `NoSuchTableError`. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- PostgreSQL `JSONB` columns create DuckDB `JSON` columns instead of failing. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- `rowcount` reports the whole batch for eligible inserts of 1,000 to 9,999 rows. It previously reported the last page. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+
+### Compatibility
+
+- The default `duckdb_copy_threshold` is 1000 instead of 10000. Private names moved out of the package root. Review the [behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html) before upgrading. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+
+### Maintenance
+
+- The dialect is split into modules for connections, reflection, compilation, DDL and execution. `ARCHITECTURE.md` and `AGENTS.md` map each kind of change to a file. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- The guides cover foreign key limits, mismatched file settings, write conflicts and unsupported indexes. The test suite runs the Python examples in the README and the local guides. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+
 ## [2.0.1.6](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.5...v2.0.1.6) (2026-12-18)
 
 ### Highlights

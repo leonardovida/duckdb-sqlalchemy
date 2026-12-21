@@ -12,12 +12,14 @@ scaling.
 
 ## Architecture
 
-The dialect implementation lives in `duckdb_sqlalchemy/__init__.py` and extends
-PostgreSQL's dialect (`PGDialect_psycopg2`) since DuckDB's SQL is
-PostgreSQL-compatible. See `ARCHITECTURE.md` for the module map and invariants.
+The dialect extends PostgreSQL's dialect (`PGDialect_psycopg2`) since DuckDB's
+SQL is PostgreSQL-compatible. `duckdb_sqlalchemy/__init__.py` only exports the
+public API. See `ARCHITECTURE.md` for the module map and invariants.
 
-- **Dialect** (`__init__.py`): connection handling, reflection, and the DuckDB execution context
-- **ConnectionWrapper/CursorWrapper**: DBAPI wrappers around `duckdb.DuckDBPyConnection` with special handling for `register`, `commit`, and transaction isolation queries
+- **Dialect** (`_dialect.py`): connecting, transactions, retries and bulk inserts. It inherits reflection from `_reflection.py`
+- **ConnectionWrapper/CursorWrapper** (`_dbapi.py`): DBAPI wrappers around `duckdb.DuckDBPyConnection` with special handling for `register`, `commit`, and transaction isolation queries
+- **_compiler.py / _ddl.py / _execution.py**: SELECT and DML compilation, DDL with implicit sequences, and RETURNING/Arrow results
+- **_hints.py**: notes attached to common DuckDB errors
 - **url.py / motherduck.py**: URL builders (`URL`, `MotherDuckURL`) and helpers for token handling, attach modes, and read scaling
 - **_pool.py**: default pool selection and `pool=` overrides
 - **datatypes.py**: DuckDB type mappings (`ISCHEMA_NAMES`)
@@ -33,7 +35,7 @@ PostgreSQL-compatible. See `ARCHITECTURE.md` for the module map and invariants.
   MotherDuck (`md:`/`motherduck:`).
 - A plain `:memory:` database is private to its thread: `SingletonThreadPool`
   opens one connection per thread and each gets its own database.
-- Bulk inserts over `duckdb_copy_threshold` (default 10k rows) register an Arrow table (pandas fallback) and run `INSERT ... SELECT`. `_bulk_insert.py` declines batches whose values Arrow or pandas would change. `docs/performance.md` lists the cases; update that list when the checks change.
+- Bulk inserts from `duckdb_copy_threshold` rows (default 1000) register an Arrow table (pandas fallback) and run `INSERT ... SELECT`. `_bulk_insert.py` declines batches whose values Arrow or pandas would change. `docs/performance.md` lists the cases; update that list when the checks change.
 - Reflection methods share one relation lookup per Inspector through `info_cache` (`_duckdb_relation_rows`).
 - MotherDuck tokens are read from `MOTHERDUCK_TOKEN` (or `motherduck_token`) for MotherDuck databases.
 
