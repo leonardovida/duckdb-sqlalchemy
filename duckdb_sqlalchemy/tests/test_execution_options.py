@@ -15,7 +15,8 @@ from sqlalchemy import (
     text,
 )
 
-from duckdb_sqlalchemy import ConnectionWrapper, _build_bulk_insert_data
+from duckdb_sqlalchemy import ConnectionWrapper
+from duckdb_sqlalchemy._bulk_insert import build_bulk_insert_data
 
 
 def test_bulk_insert_register_path() -> None:
@@ -164,7 +165,7 @@ def test_bulk_insert_preserves_statement_semantics(threshold: int, case: str) ->
         engine.dispose()
 
 
-def test_build_bulk_insert_data_handles_positional_rows() -> None:
+def testbuild_bulk_insert_data_handles_positional_rows() -> None:
     if (
         importlib.util.find_spec("pandas") is None
         and importlib.util.find_spec("pyarrow") is None
@@ -172,7 +173,7 @@ def test_build_bulk_insert_data_handles_positional_rows() -> None:
         pytest.skip("pandas or pyarrow is required for bulk insert fast path")
 
     rows = [(1, "Ada"), (2, "Grace")]
-    data = _build_bulk_insert_data(rows, ["id", "name"])
+    data = build_bulk_insert_data(rows, ["id", "name"])
 
     assert data is not None
     if hasattr(data, "to_pydict"):

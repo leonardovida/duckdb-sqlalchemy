@@ -3,7 +3,8 @@ from typing import Any
 import pytest
 from sqlalchemy.engine import Engine
 
-from duckdb_sqlalchemy import CursorWrapper, _is_idempotent_statement
+from duckdb_sqlalchemy import CursorWrapper
+from duckdb_sqlalchemy._statements import _is_idempotent_statement
 
 
 @pytest.mark.parametrize(

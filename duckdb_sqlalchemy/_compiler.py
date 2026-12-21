@@ -1,0 +1,352 @@
+"""Statement compiler and the column types whose SQL or values differ from PostgreSQL."""
+
+import decimal
+import json
+from typing import Any, List, Optional, Set, Tuple
+
+from packaging.version import Version
+from sqlalchemy import types as sqltypes
+from sqlalchemy import util
+from sqlalchemy.dialects.postgresql.base import PGCompiler
+from sqlalchemy.exc import CompileError
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql.elements import BindParameter, Cast, ColumnClause
+from sqlalchemy.sql.selectable import CompoundSelect, Select, TableClause, TableSample
+
+from ._supports import SQLALCHEMY_VERSION, processors
+from .datatypes import DuckDBInteger, _process_decimal_bind
+
+
+def _json_pointer(value: Any) -> str:
+    parts = value if isinstance(value, (tuple, list)) else (value,)
+    if not parts:
+        return "$"
+    if any(isinstance(part, int) and part < 0 for part in parts):
+        return "$" + "".join(
+            (f"[#{part}]" if part < 0 else f"[{part}]")
+            if isinstance(part, int)
+            else "." + json.dumps(str(part), ensure_ascii=False)
+            for part in parts
+        )
+    return "/" + "/".join(
+        str(part).replace("~", "~0").replace("/", "~1") for part in parts
+    )
+
+
+class DuckDBJSONIndex(sqltypes.JSON.JSONIndexType):
+    def bind_processor(self, dialect: Any) -> Any:
+        return _json_pointer
+
+    def literal_processor(self, dialect: Any) -> Any:
+        render = sqltypes.String().literal_processor(dialect)
+        return lambda value: render(_json_pointer(value))
+
+
+class DuckDBJSONPath(sqltypes.JSON.JSONPathType):
+    def bind_processor(self, dialect: Any) -> Any:
+        return _json_pointer
+
+    def literal_processor(self, dialect: Any) -> Any:
+        render = sqltypes.String().literal_processor(dialect)
+        return lambda value: render(_json_pointer(value))
+
+
+class _SampleNumber(sqltypes.TypeDecorator):
+    """Render a numeric constant even when bindparam() has no declared type."""
+
+    impl = sqltypes.Numeric
+    cache_ok = True
+
+    def process_literal_param(self, value: Any, dialect: Any) -> str:
+        number = decimal.Decimal(str(value))
+        if not number.is_finite():
+            raise ValueError("Sampling requires a finite number")
+        return str(number)
+
+
+class DuckDBCompiler(PGCompiler):
+    @util.memoized_property
+    def _constant_binds(self) -> Set[str]:
+        # A bind key can occur both in a filter and in a constant-only clause.
+        # SQLAlchemy needs the same rendering mode at every occurrence, even
+        # when the first use precedes a subquery's LIMIT or TABLESAMPLE.
+        keys: Set[str] = set()
+        # Shared subqueries can have many references. Walk each node at
+        # most once, and stop at leaf columns and bind parameters.
+        pending: List[Any] = [entry["selectable"] for entry in self.stack]
+        seen: Set[int] = set()
+        while pending:
+            node = pending.pop()
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            if isinstance(node, TableSample):
+                for arg in (*node._get_method().clauses, node.seed):
+                    if isinstance(arg, BindParameter):
+                        keys.add(arg.key)
+            elif isinstance(node, (Select, CompoundSelect)):
+                if (node._fetch_clause_options or {}).get("percent") and isinstance(
+                    node._fetch_clause, BindParameter
+                ):
+                    keys.add(node._fetch_clause.key)
+            if not isinstance(node, (ColumnClause, BindParameter, TableClause)):
+                pending.extend(node.get_children())
+        return keys
+
+    def visit_bindparam(self, bindparam: Any, *args: Any, **kw: Any) -> str:
+        if (
+            self.stack
+            and not bindparam._is_crud
+            and bindparam.key in self._constant_binds
+        ):
+            bindparam = bindparam.render_literal_execute()
+            if isinstance(bindparam.type, (sqltypes.NullType, sqltypes.Numeric)):
+                bindparam.type = _SampleNumber()
+        return super().visit_bindparam(bindparam, *args, **kw)
+
+    def _json_extract(self, binary: Any, **kw: Any) -> str:
+        as_json = isinstance(binary.type, sqltypes.JSON)
+        function = "json_extract" if as_json else "json_extract_string"
+        expression = f"{function}({self.process(binary.left, **kw)}, {self.process(binary.right, **kw)})"
+        if as_json:
+            return expression
+        target_type = self.dialect.type_compiler_instance.process(binary.type)
+        return f"CAST({expression} AS {target_type})"
+
+    def visit_json_getitem_op_binary(
+        self, binary: Any, operator: Any, _cast_applied: bool = False, **kw: Any
+    ) -> str:
+        return self._json_extract(binary, **kw)
+
+    def visit_json_path_getitem_op_binary(
+        self, binary: Any, operator: Any, _cast_applied: bool = False, **kw: Any
+    ) -> str:
+        return self._json_extract(binary, **kw)
+
+    # DuckDB's ``~`` operator is a full-string match (regexp_full_match) and it
+    # has no ``~*``; regexp_matches() searches like PostgreSQL's ``~`` and takes
+    # the flags as options.
+    def _regexp_matches(self, binary: Any, **kw: Any) -> str:
+        args = [self.process(binary.left, **kw), self.process(binary.right, **kw)]
+        flags = binary.modifiers["flags"]
+        if flags is not None:
+            # SQLAlchemy before 2.0.18 passes the flags as a bound parameter
+            value = flags.value if isinstance(flags, BindParameter) else flags
+            args.append(self.render_literal_value(value, sqltypes.STRINGTYPE))
+        return "regexp_matches(%s)" % ", ".join(args)
+
+    def visit_regexp_match_op_binary(
+        self, binary: Any, operator: Any, **kw: Any
+    ) -> str:
+        return self._regexp_matches(binary, **kw)
+
+    def visit_not_regexp_match_op_binary(
+        self, binary: Any, operator: Any, **kw: Any
+    ) -> str:
+        return "NOT %s" % self._regexp_matches(binary, **kw)
+
+    def visit_bitwise_xor_op_binary(self, binary: Any, operator: Any, **kw: Any) -> str:
+        # PostgreSQL's ``#`` is not a DuckDB operator, and ``^`` is power.
+        return "xor(%s, %s)" % (
+            self.process(binary.left, **kw),
+            self.process(binary.right, **kw),
+        )
+
+    def for_update_clause(self, select: Any, **kw: Any) -> str:
+        # DuckDB has no row locks: concurrent writes to the same rows fail
+        # with a TransactionException instead. Like SQLite, ignore the clause.
+        return ""
+
+    def fetch_clause(self, select: Any, **kw: Any) -> str:
+        options = select._fetch_clause_options
+        if select._fetch_clause is None or not (
+            options["percent"] or options["with_ties"]
+        ):
+            return super().fetch_clause(select, **kw)
+        if options["with_ties"]:
+            raise CompileError("DuckDB does not support FETCH ... WITH TIES")
+        # DuckDB needs a constant percentage. Render it at execution time so
+        # cached statements don't reuse the first value. OFFSET accepts binds.
+        percent = self.process(select._fetch_clause, **dict(kw, literal_execute=True))
+        text = f"\n LIMIT {percent} PERCENT"
+        if select._offset_clause is not None:
+            text += " OFFSET %s" % self.process(select._offset_clause, **kw)
+        return text
+
+    def visit_tablesample(
+        self, tablesample: Any, asfrom: bool = False, **kw: Any
+    ) -> str:
+        # SQL's TABLESAMPLE SYSTEM(10) samples 10 percent, but DuckDB reads a
+        # bare number as a row count, and it accepts only constants.
+        method = tablesample._get_method()
+        literal_kw = dict(kw, literal_execute=True)
+        arguments = ", ".join(
+            f"{self.process(argument, **literal_kw)} PERCENT"
+            for argument in method.clauses
+        )
+        text = "%s TABLESAMPLE %s(%s)" % (
+            self.visit_alias(tablesample, asfrom=True, **kw),
+            method.name,
+            arguments,
+        )
+        if tablesample.seed is not None:
+            text += " REPEATABLE (%s)" % self.process(tablesample.seed, **literal_kw)
+        return text
+
+    def visit_truediv_binary(self, binary: Any, operator: Any, **kw: Any) -> str:
+        if getattr(self.dialect, "exact_decimal_division", False):
+            exact = self._exact_decimal_division(binary, **kw)
+            if exact is not None:
+                return exact
+        return super().visit_truediv_binary(binary, operator, **kw)
+
+    def _exact_decimal_division(self, binary: Any, **kw: Any) -> Optional[str]:
+        # DuckDB divides DECIMALs in DOUBLE. With declared precision and
+        # scale on both sides, divide the unscaled HUGEINTs instead and round
+        # half away from zero to R fractional digits, as DECIMAL(38, R).
+        result = binary.type
+        if not isinstance(result, sqltypes.Numeric) or isinstance(
+            result, sqltypes.Float
+        ):
+            return None
+        left = _exact_decimal_operand(binary.left)
+        right = _exact_decimal_operand(binary.right)
+        if left is None or right is None or left[2] and right[2]:
+            return None
+        (p1, s1, _), (_, s2, _) = left, right
+        # The quotient has at most p1 - s1 + s2 integer digits. Keep at least
+        # 16 fractional digits, otherwise fall back to DuckDB's DOUBLE.
+        integer_digits = p1 - s1 + s2
+        if integer_digits > 22:
+            return None
+        scale = min(max(s1, s2, 16), 38 - integer_digits)
+        numerator = "(%s * CAST(%d AS HUGEINT))" % (
+            self._unscaled_decimal(binary.left, left, **kw),
+            10 ** (scale + s2 - s1),
+        )
+        # NULLIF keeps division by zero NULL: DuckDB 2.0 raises on `x // 0`.
+        divisor = "nullif(%s, 0)" % self._unscaled_decimal(binary.right, right, **kw)
+        quotient = f"({numerator} // {divisor})"
+        remainder = f"({numerator} - {quotient} * {divisor})"
+        rounded = (
+            f"{quotient} + CASE WHEN abs({remainder}) >= (abs({divisor}) + 1) >> 1 "
+            f"THEN sign({numerator}) * sign({divisor}) ELSE 0 END"
+        )
+        unit = f"CAST('{decimal.Decimal(1).scaleb(-scale):f}' AS DECIMAL(38, {scale}))"
+        return f"(CAST({rounded} AS DECIMAL(38, 0)) * {unit})"
+
+    def _unscaled_decimal(
+        self, element: Any, shape: Tuple[int, int, bool], **kw: Any
+    ) -> str:
+        precision, scale, _ = shape
+        value = self.process(element, **kw)
+        if not scale:
+            return f"CAST({value} AS HUGEINT)"
+        # DECIMAL(p, s) renders exactly s fractional digits, so dropping the
+        # point yields the unscaled integer even when p + s exceeds 38.
+        return (
+            f"CAST(replace(CAST(CAST({value} AS DECIMAL({precision}, {scale})) "
+            f"AS VARCHAR), '.', '') AS HUGEINT)"
+        )
+
+
+def _exact_decimal_operand(element: Any) -> Optional[Tuple[int, int, bool]]:
+    """Return (precision, scale, is_integer) when the SQL type is declared.
+
+    Only columns and casts of columns or bound values qualify: other
+    expressions may have a different DuckDB type, or a volatile value that the
+    exact rewrite would evaluate more than once.
+    """
+    if isinstance(element, Cast):
+        if not isinstance(element.clause, (ColumnClause, BindParameter)):
+            return None
+    elif not isinstance(element, ColumnClause) or element.is_literal:
+        return None
+    type_ = element.type
+    if isinstance(type_, sqltypes.Numeric):
+        if (
+            isinstance(type_, sqltypes.Float)
+            or type_.precision is None
+            or type_.scale is None
+            or not 0 <= type_.scale <= type_.precision <= 38
+        ):
+            return None
+        return type_.precision, type_.scale, False
+    if isinstance(type_, DuckDBInteger):
+        # unsigned, HUGEINT and VARINT ranges may not fit the quotient
+        return None
+    if isinstance(type_, sqltypes.SmallInteger):
+        return 5, 0, True
+    if isinstance(type_, sqltypes.BigInteger):
+        return 19, 0, True
+    if isinstance(type_, sqltypes.Integer):
+        return 10, 0, True
+    return None
+
+
+class DuckDBNumeric(sqltypes.Numeric):
+    """Numeric for a DBAPI that binds and returns ``Decimal`` natively.
+
+    DECIMAL columns come back as exact ``Decimal`` values, but expressions
+    SQLAlchemy types as Numeric (``avg()`` over a DECIMAL column, for example)
+    may return DOUBLE or integer values, so only those are converted.
+    """
+
+    def bind_processor(self, dialect: Any) -> Any:
+        return _process_decimal_bind
+
+    def literal_processor(self, dialect: Any) -> Any:
+        base = super().literal_processor(dialect)
+
+        def process(value: Any) -> str:
+            # DuckDB parses 1.5E-7 as DOUBLE. Plain notation keeps it DECIMAL.
+            if isinstance(value, decimal.Decimal) and value.is_finite():
+                return format(value, "f")
+            return base(value)
+
+        return process
+
+    def result_processor(self, dialect: Any, coltype: object) -> Any:
+        if not self.asdecimal:
+            return processors.to_float
+        float_to_decimal = processors.to_decimal_processor_factory(
+            decimal.Decimal,
+            self._effective_decimal_return_scale,
+        )
+
+        def process(value: Any) -> Any:
+            if isinstance(value, float):
+                return float_to_decimal(value)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return decimal.Decimal(value)
+            return value
+
+        return process
+
+
+class DuckDBFloat(sqltypes.Float):
+    def bind_processor(self, dialect: Any) -> Any:
+        return _process_decimal_bind
+
+
+class DuckDBNullType(sqltypes.NullType):
+    def result_processor(self, dialect: Any, coltype: object) -> Any:
+        if coltype == "JSON":
+            return sqltypes.JSON().result_processor(dialect, coltype)
+        else:
+            return super().result_processor(dialect, coltype)
+
+
+if SQLALCHEMY_VERSION >= Version("2.0.14"):
+    from sqlalchemy import TryCast  # type: ignore[attr-defined]
+
+    @compiles(TryCast, "duckdb")  # type: ignore[misc]
+    def visit_try_cast(
+        instance: TryCast,
+        compiler: Any,
+        **kw: Any,
+    ) -> str:
+        return "TRY_CAST({} AS {})".format(
+            compiler.process(instance.clause, **kw),
+            compiler.process(instance.typeclause, **kw),
+        )

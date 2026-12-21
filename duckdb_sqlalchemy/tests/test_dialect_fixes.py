@@ -32,7 +32,8 @@ from sqlalchemy.orm import (
     relationship,
 )
 
-from duckdb_sqlalchemy import Dialect, _is_idempotent_statement
+from duckdb_sqlalchemy import Dialect
+from duckdb_sqlalchemy._statements import _is_idempotent_statement
 
 
 def test_numeric_round_trips_exact_decimal(engine: Engine) -> None:
