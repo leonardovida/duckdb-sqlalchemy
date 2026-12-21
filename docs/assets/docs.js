@@ -18,6 +18,27 @@ if (toc) {
       else link.removeAttribute("aria-current");
     });
   }
+  if (navigator.clipboard) {
+    const button = document.createElement("button");
+    button.className = "copy-page";
+    button.textContent = "Copy page as Markdown";
+    button.setAttribute("aria-live", "polite");
+    button.addEventListener("click", async () => {
+      const label = button.textContent;
+      button.disabled = true;
+      try {
+        const source = document.querySelector('link[type="text/markdown"]').href;
+        const response = await fetch(source);
+        if (!response.ok) throw new Error();
+        await navigator.clipboard.writeText(await response.text());
+        button.textContent = "Copied";
+      } catch {
+        button.textContent = "Copy failed";
+      }
+      setTimeout(() => { button.textContent = label; button.disabled = false; }, 1800);
+    });
+    toc.append(button);
+  }
   showSection();
   window.addEventListener("scroll", showSection, { passive: true });
 }

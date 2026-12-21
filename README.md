@@ -144,7 +144,8 @@ https://leonardovida.github.io/duckdb-sqlalchemy/llms.txt
 ```
 
 The [guide index](https://leonardovida.github.io/duckdb-sqlalchemy/llms.txt) is short and links to each page.
-The [full guide text](https://leonardovida.github.io/duckdb-sqlalchemy/llms-full.txt) combines them in one file.
+The [full guide text](https://leonardovida.github.io/duckdb-sqlalchemy/llms-full.txt) combines them in one file. Replace `.html`
+with `.md` in any guide URL to get that page as Markdown.
 
 ## Find the right guide
 

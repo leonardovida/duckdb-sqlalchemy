@@ -34,7 +34,7 @@ preserved from the upstream project for historical context.
 ### Maintenance
 
 - The dialect is split into modules for connections, reflection, compilation, DDL and execution. `ARCHITECTURE.md` and `AGENTS.md` map each kind of change to a file. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
-- The guides cover foreign key limits, mismatched file settings, write conflicts and unsupported indexes. The test suite runs the Python examples in the README and the local guides. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- The guides cover foreign key limits, mismatched file settings, write conflicts and unsupported indexes. Each guide is also published as Markdown. The test suite runs the Python examples in the README and the local guides. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
 
 ## [2.0.1.6](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.5...v2.0.1.6) (2026-12-18)
 
