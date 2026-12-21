@@ -125,6 +125,8 @@ class ConnectionWrapper:
     # commits every statement on its own.
     autocommit = False
     closed = False
+    # True for a plain :memory: database, which other threads cannot see.
+    _private_memory = False
 
     def __init__(self, c: duckdb.DuckDBPyConnection) -> None:
         self.__c = c

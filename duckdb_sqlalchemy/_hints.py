@@ -1,0 +1,85 @@
+"""Next steps attached to DuckDB errors that newcomers and agents run into.
+
+The hint is a PEP 678 note, so tracebacks show it under DuckDB's own message
+while the exception type and ``str(exc)`` stay unchanged. Python 3.10 has no
+exception notes and keeps the plain error.
+"""
+
+import re
+
+DOCS_URL = "https://leonardovida.github.io/duckdb-sqlalchemy/"
+
+# (pattern in DuckDB's message, what to do, documentation page)
+_HINTS = tuple(
+    (re.compile(pattern, re.IGNORECASE), advice, page)
+    for pattern, advice, page in (
+        (
+            r"type with name (?:small|big)?serial does not exist",
+            "DuckDB has no SERIAL type. Declare Column(Integer, primary_key=True) "
+            "and let the dialect create a sequence, or write "
+            "DEFAULT nextval('my_sequence') in hand-written SQL.",
+            "types-and-caveats.html#auto-increment-columns",
+        ),
+        (
+            r"still referenced by a foreign key",
+            "DuckDB checks foreign keys on every statement and against rows "
+            "deleted earlier in the same transaction. Commit the child deletes "
+            "before deleting the parent, or leave the constraint out on DuckDB.",
+            "orm.html#foreign-keys",
+        ),
+        (
+            r"foreign key constraints cannot use cascade",
+            "DuckDB has no ON DELETE or ON UPDATE actions. Remove "
+            "ondelete/onupdate and delete child rows from the application.",
+            "orm.html#foreign-keys",
+        ),
+        (
+            r"is a table function but it was used as a scalar function",
+            "Name the columns to select, for example "
+            'read_parquet(path, columns=["id"]), or use '
+            'select(text("*")).select_from(read_parquet(path)).',
+            "olap.html#query-files-and-choose-a-result-format",
+        ),
+        (
+            r"same database file with a different configuration",
+            "This process already has the file open with other settings. Reuse "
+            "that engine, give both engines the same config and read_only "
+            "value, or call engine.dispose() on the first one.",
+            "troubleshooting.html#the-file-is-open-with-a-different-configuration",
+        ),
+        (
+            r"could not set lock on file",
+            "Another process has the file open. Close it there, or open the "
+            "file with ?read_only=true in every process.",
+            "troubleshooting.html#another-process-holds-a-file-lock",
+        ),
+        (
+            r"conflict on (?:update|tuple deletion)|write-write conflict",
+            "Another transaction changed the same rows. Roll back and run the "
+            "whole transaction again.",
+            "troubleshooting.html#two-transactions-changed-the-same-rows",
+        ),
+    )
+)
+_MISSING_TABLE = re.compile(r"table with name .* does not exist", re.IGNORECASE)
+_PRIVATE_MEMORY_HINT = (
+    "Each thread gets its own :memory: database. If another thread created this "
+    "table, use a file or a named database such as duckdb:///:memory:shared.",
+    "troubleshooting.html#my-table-is-missing",
+)
+
+
+def add_hint(exc: BaseException, *, private_memory: bool = False) -> None:
+    """Attach the matching hint to ``exc``, at most once."""
+    add_note = getattr(exc, "add_note", None)
+    if add_note is None or getattr(exc, "__notes__", None):
+        return
+    message = str(exc)
+    for pattern, advice, page in _HINTS:
+        if pattern.search(message):
+            break
+    else:
+        if not private_memory or not _MISSING_TABLE.search(message):
+            return
+        advice, page = _PRIVATE_MEMORY_HINT
+    add_note(f"Hint: {advice}\nDocs: {DOCS_URL}{page}")

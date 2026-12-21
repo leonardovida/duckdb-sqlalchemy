@@ -283,7 +283,7 @@ class ReflectionDialect(PGDialect_psycopg2):
         s = """
             SELECT database_name, schema_name AS nspname
             FROM duckdb_schemas()
-            WHERE schema_name NOT LIKE 'pg\\_%' ESCAPE '\\'
+            WHERE schema_name <> 'pg_catalog'
             ORDER BY database_name, nspname
             """
         rs = connection.execute(text(s))
@@ -418,7 +418,7 @@ class ReflectionDialect(PGDialect_psycopg2):
             SELECT database_name, schema_name, table_name
             FROM duckdb_tables()
             WHERE internal = false
-            AND schema_name NOT LIKE 'pg\\_%' ESCAPE '\\'
+            AND schema_name <> 'pg_catalog'
             """
         sql, params = self._build_query_where(
             schema_name=schema, default_to_current_schema=True
@@ -454,7 +454,7 @@ class ReflectionDialect(PGDialect_psycopg2):
                 UNION ALL BY NAME
                 SELECT view_oid AS oid , view_name AS table_name, database_name, schema_name FROM duckdb_views()
             )
-            WHERE schema_name NOT LIKE 'pg\\_%' ESCAPE '\\'
+            WHERE schema_name <> 'pg_catalog'
             """
         sql, params = self._build_query_where(table_name=table_name, schema_name=schema)
         s += sql
@@ -516,7 +516,7 @@ class ReflectionDialect(PGDialect_psycopg2):
         sql = f"""
             SELECT {columns}
             FROM {relation}
-            WHERE schema_name NOT LIKE 'pg\\_%' ESCAPE '\\'
+            WHERE schema_name <> 'pg_catalog'
             """
         if include_internal_filter:
             sql += "AND internal = false\n"

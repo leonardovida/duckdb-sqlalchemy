@@ -51,6 +51,7 @@ from ._ddl import (
     DuckDBTypeCompiler,
 )
 from ._execution import DuckDBExecutionContext
+from ._hints import add_hint
 from ._pool import (
     _default_pool_class_for_database,
     _pool_class_from_override,
@@ -135,7 +136,9 @@ class Dialect(ReflectionDialect):
     insertmanyvalues_page_size = 1000
     use_insertmanyvalues = True
     use_insertmanyvalues_wo_returning = True
-    duckdb_copy_threshold = 10000
+    # From one full insertmanyvalues page on, one registered Arrow table is
+    # several times faster than VALUES. See docs/performance.md.
+    duckdb_copy_threshold = 1000
     _capabilities: "DuckDBCapabilities"
     colspecs = util.update_copy(
         PGDialect.colspecs,
@@ -216,6 +219,9 @@ class Dialect(ReflectionDialect):
             conn = duckdb.connect(*cargs, **cparams)
         except TypeError as exc:
             raise _redacted_connect_error(exc, cparams) from None
+        except duckdb.Error as exc:
+            add_hint(exc)
+            raise
 
         try:
             for extension in preload_extensions:
@@ -234,7 +240,9 @@ class Dialect(ReflectionDialect):
                 pass
             raise
 
-        return ConnectionWrapper(conn)
+        wrapper = ConnectionWrapper(conn)
+        wrapper._private_memory = cparams.get("database") == ":memory:"
+        return wrapper
 
     def on_connect(self) -> Optional[Callable[[Any], None]]:
         # 2.x applies the engine isolation level itself. In 1.4 this hook
@@ -290,6 +298,18 @@ class Dialect(ReflectionDialect):
         except DBAPI.TransactionException as e:
             if not _is_no_active_transaction_rollback(e):
                 raise e
+
+    def do_commit(self, dbapi_connection: Any) -> None:
+        try:
+            super().do_commit(dbapi_connection)
+        except duckdb.Error as exc:
+            self._add_hint(exc, dbapi_connection)
+            raise
+
+    @staticmethod
+    def _add_hint(exc: BaseException, connection: Any) -> None:
+        private_memory = getattr(connection, "_private_memory", False)
+        add_hint(exc, private_memory=private_memory)
 
     def do_begin(self, dbapi_connection: Any) -> None:
         dbapi_connection.begin()
@@ -604,9 +624,11 @@ class Dialect(ReflectionDialect):
             if self._reaches_copy_threshold(context, parameters):
                 if self._bulk_insert_via_register(cursor, context, parameters):
                     return None
-        return DefaultDialect.do_executemany(
-            self, cursor, statement, parameters, context
-        )
+        try:
+            DefaultDialect.do_executemany(self, cursor, statement, parameters, context)
+        except duckdb.Error as exc:
+            self._add_hint(exc, cursor.connection)
+            raise
 
     def is_disconnect(self, e: Exception, connection: Any, cursor: Any) -> bool:
         if isinstance(e, duckdb.Error):
@@ -694,7 +716,11 @@ class Dialect(ReflectionDialect):
                 self, cursor, statement, parameters, context
             )
 
-        self._execute_with_retry(statement, context, executor, cursor)
+        try:
+            self._execute_with_retry(statement, context, executor, cursor)
+        except duckdb.Error as exc:
+            self._add_hint(exc, cursor.connection)
+            raise
 
     def do_execute_no_params(
         self, cursor: Any, statement: str, context: Optional[Any] = None
@@ -702,7 +728,11 @@ class Dialect(ReflectionDialect):
         def executor() -> Any:
             return DefaultDialect.do_execute_no_params(self, cursor, statement, context)
 
-        self._execute_with_retry(statement, context, executor, cursor)
+        try:
+            self._execute_with_retry(statement, context, executor, cursor)
+        except duckdb.Error as exc:
+            self._add_hint(exc, cursor.connection)
+            raise
 
 
 class QuackDialect(Dialect):

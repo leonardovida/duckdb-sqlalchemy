@@ -3,6 +3,9 @@
 import os
 from typing import Any, Dict, Optional, Tuple
 
+from sqlalchemy import util
+from sqlalchemy.exc import ArgumentError
+
 from ._pool import _looks_like_motherduck
 from .config import get_core_config, get_native_config
 from .motherduck import (
@@ -36,6 +39,22 @@ def _pop_application_name(config: Dict[str, Any]) -> Optional[str]:
     return str(application_name)
 
 
+def _move_read_only(cparams: Dict[str, Any], config: Dict[str, Any]) -> None:
+    """Pass ``?read_only=true`` as the duckdb.connect() argument it is.
+
+    DuckDB has no setting of that name, so leaving it in the config would open
+    (and create) the file for writing and then fail to apply the setting.
+    """
+    if "read_only" not in config:
+        return
+    value = config.pop("read_only")
+    try:
+        read_only = util.asbool(value)
+    except (AttributeError, ValueError):
+        raise ArgumentError(f"read_only must be true or false, got {value!r}") from None
+    cparams.setdefault("read_only", read_only)
+
+
 def _prepare_connection_params(
     cparams: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Optional[str]]:
@@ -48,6 +67,7 @@ def _prepare_connection_params(
             config[key] = list(value)
     for key in DIALECT_QUERY_KEYS:
         config.pop(key, None)
+    _move_read_only(cparams, config)
     if cparams.get("database") in {None, ""}:
         cparams["database"] = ":memory:"
     _apply_motherduck_defaults(config, cparams.get("database"))

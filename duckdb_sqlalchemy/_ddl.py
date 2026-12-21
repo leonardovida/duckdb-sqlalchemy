@@ -355,3 +355,7 @@ class DuckDBTypeCompiler(PGTypeCompiler):
             if type_.precision is not None and type_.precision <= 24
             else "DOUBLE"
         )
+
+    def visit_JSONB(self, type_: Any, **kw: Any) -> str:
+        # DuckDB has one JSON type.
+        return self.visit_JSON(type_, **kw)
