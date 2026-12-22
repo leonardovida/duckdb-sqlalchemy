@@ -18,6 +18,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+## [2.0.1.7](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.6...v2.0.1.7) (2026-12-22)
+
 - **Bulk inserts from 1,000 rows**. The default `duckdb_copy_threshold` is now 1000 instead of 10000, so eligible inserts of 1,000 to 9,999 rows load through one registered Arrow table (pandas as a fallback) when either library is installed. They are several times faster and `rowcount` reports the whole batch instead of the last page. Batches whose values Arrow or pandas would change still use the ordinary path. To keep the old limit, pass `execution_options={"duckdb_copy_threshold": 10000}` to `create_engine()`. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
 - **`read_only` in URLs**. `duckdb:///file.duckdb?read_only=true` now opens the file read-only. It previously opened the file for writing, created a missing file and then failed with an unrecognized configuration parameter. The value must be a boolean word such as `true` or `false`, and `connect_args={"read_only": ...}` wins over the URL. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
 - **Schemas named `pg_...`**. Reflection now includes user schemas such as `pg_raw`. Only `pg_catalog` stays hidden. Tools that list every schema, including Alembic with `include_schemas=True`, can report tables they skipped before. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)

@@ -8,6 +8,8 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+## [2.0.1.7](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.6...v2.0.1.7) (2026-12-22)
+
 ### Highlights
 
 - Eligible inserts of 1,000 to 9,999 rows are several times faster by default. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
@@ -18,7 +20,7 @@ preserved from the upstream project for historical context.
 - `python -m duckdb_sqlalchemy` prints package versions, checks `duckdb://` and detects a conflicting `duckdb-engine` install. `--json` serves scripts and coding agents. The output never contains a token. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
 - On Python 3.11 and newer, errors about SERIAL, foreign keys, file locks, mismatched settings, write conflicts, thread-private `:memory:` databases and table functions carry a hint. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
 - `URL()` and `create_engine_from_paths()` accept `pathlib.Path` objects. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
-- The package and its public helpers have docstrings. Each `md_*` helper lists its SQL parameters. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- The package and its main public helpers have docstrings. The docstrings of the current `md_*` helpers list their SQL parameters. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
 
 ### Bug Fixes
 
@@ -35,6 +37,8 @@ preserved from the upstream project for historical context.
 
 - The dialect is split into modules for connections, reflection, compilation, DDL and execution. `ARCHITECTURE.md` and `AGENTS.md` map each kind of change to a file. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
 - The guides cover foreign key limits, mismatched file settings, write conflicts and unsupported indexes. Each guide is also published as Markdown. The test suite runs the Python examples in the README and the local guides. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.6...v2.0.1.7
 
 ## [2.0.1.6](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.5...v2.0.1.6) (2026-12-18)
 

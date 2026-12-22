@@ -15,7 +15,7 @@ with engine.connect() as conn:
     assert conn.scalar(text("SELECT 42")) == 42
 ```
 
-Run `python -m duckdb_sqlalchemy --json` to check versions, the engine and a conflicting `duckdb-engine` install. It exits with 1 on a problem and never prints a token. Every public helper has a docstring that lists its parameters, for example `help(duckdb_sqlalchemy.md_create_flight)`.
+Run `python -m duckdb_sqlalchemy --json` to check versions, the engine and a conflicting `duckdb-engine` install. It exits with 1 on a problem and never prints a token. The public helpers have docstrings with their parameters, for example `help(duckdb_sqlalchemy.md_create_flight)`.
 
 For writes, use `with engine.begin() as conn:` to commit on success. Use `duckdb:///shop.duckdb` for a file that persists between runs.
 
