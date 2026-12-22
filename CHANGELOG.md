@@ -8,9 +8,21 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+## [2.0.1.8](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.7...v2.0.1.8) (2026-12-22)
+
+### Highlights
+
+- Results read after their connection is released no longer lose rows silently. Applications and tools that fetch rows after closing a connection, such as Great Expectations, should upgrade. [#264](https://github.com/leonardovida/duckdb-sqlalchemy/pull/264)
+
 ### Bug Fixes
 
-- Results fetched after their connection closes, rolls back or returns to the pool keep their rows, up to 10,000 unread rows. Larger results raise `InvalidRequestError`. They previously came back empty without an error, which broke tools such as Great Expectations. [#264](https://github.com/leonardovida/duckdb-sqlalchemy/pull/264)
+- Results that are fetched after their connection closes, rolls back or returns to the pool keep up to 10,000 unread rows. They previously came back empty without an error. [#264](https://github.com/leonardovida/duckdb-sqlalchemy/pull/264)
+
+### Compatibility
+
+- Reading a released result with more than 10,000 unread rows raises `InvalidRequestError`. An unread `duckdb_arrow=True` statement that runs as a relation also raises. Read these results before the connection is released, for example with `result.all()` inside the `with engine.connect()` block. Review the [behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html) before upgrading. [#264](https://github.com/leonardovida/duckdb-sqlalchemy/pull/264)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.7...v2.0.1.8
 
 ## [2.0.1.7](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.6...v2.0.1.7) (2026-12-22)
 
