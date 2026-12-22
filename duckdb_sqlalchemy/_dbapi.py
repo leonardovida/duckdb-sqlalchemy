@@ -114,6 +114,11 @@ _ARROW_READER_FETCH_METHODS = frozenset(
 # from ``connection.sql()`` exports Arrow directly, so statements executed
 # with ``duckdb_arrow=True`` run as relations there.
 _ARROW_NEEDS_RELATION = Version(duckdb.__version__) >= Version("2.0.0.dev0")
+# Unread rows kept in Python when a rollback or close releases the connection
+# under a result that is still referenced. Every pool checkin rolls back, so the
+# limit stops a partly read result from being downloaded in full.
+RELEASED_RESULT_ROW_LIMIT = 10_000
+
 # Relation methods that replace DB-API fetch names relations do not have.
 _RELATION_FETCH_ALIASES = {"fetch_df": "df"}
 
@@ -241,12 +246,12 @@ class ConnectionWrapper:
 
     def rollback(self) -> None:
         # Rolling back ends the unit of work, and it runs on every pool
-        # checkin; buffering here would download the rest of any partly read
-        # result. Forget the pending cursor instead.
+        # checkin. Unlike commit(), it keeps only a bounded number of unread
+        # rows, so it never downloads the rest of a large partly read result.
         pending = self._pending_cursor() if self._pending_cursor is not None else None
         try:
             if pending is not None:
-                pending.close()
+                pending._release_result()
             elif self._pending_cursor is not None:
                 # The cursor was dropped without being closed.
                 self._abandoned_result = True
@@ -307,7 +312,7 @@ class ConnectionWrapper:
         pending = self._pending_cursor() if self._pending_cursor is not None else None
         try:
             if pending is not None:
-                pending.close()
+                pending._release_result()
         finally:
             self._pending_cursor = None
             self._close_raw_reader()
@@ -377,6 +382,10 @@ def _relation_arrow_table(relation: Any) -> Any:
             table = fetch()
             return table.read_all() if hasattr(table, "read_all") else table
     raise NotImplementedError("Arrow results are not available on this relation")
+
+
+class _ResultReleased(InvalidRequestError):
+    """A fetch from a result that was too large to keep after its release."""
 
 
 class CursorWrapper:
@@ -526,11 +535,51 @@ class CursorWrapper:
             raise
         self._store_buffered_result(rows, description, rowcount)
 
+    def _release_result(self) -> None:
+        """Detach this cursor before a rollback or close discards its result.
+
+        Applications may read a result after its connection went back to the
+        pool, as drivers with client-side cursors allow. Up to
+        ``RELEASED_RESULT_ROW_LIMIT`` unread rows stay readable. Past that,
+        later fetches raise, because an empty or cut result would look complete.
+        """
+        if self._native_reader_active or self._raw_reader_handed_out:
+            # The Arrow reader owns the rows, and raises once it is closed.
+            self.close()
+            return
+        rows: List[Tuple[Any, ...]] = []
+        error: Optional[BaseException] = None
+        complete = False
+        # Reading a relation can run its whole statement, so leave it unread.
+        if self._relation is None:
+            try:
+                rows = self.__c.fetchmany(RELEASED_RESULT_ROW_LIMIT + 1)
+                complete = len(rows) <= RELEASED_RESULT_ROW_LIMIT
+            except BaseException as exc:
+                error = exc
+        if error is None and not complete:
+            error = _ResultReleased(
+                "The connection was rolled back, closed or returned to the pool "
+                "before this result was read. Read the rows before leaving the "
+                "connection block, for example with result.all() or "
+                "result.freeze()"
+            )
+        self.close()
+        if error is None:
+            self._store_buffered_result(rows, self.description, self.rowcount)
+            return
+        # The transaction still has to end, so later fetches report the error.
+        self._buffer_error = error
+        if not isinstance(error, Exception):
+            raise error
+
     def _raise_buffer_error(self) -> None:
+        if isinstance(self._buffer_error, _ResultReleased):
+            raise self._buffer_error
         if self._buffer_error is not None:
             raise InvalidRequestError(
                 "This result could not be read to the end before another "
-                "statement ran on the connection"
+                "statement ran on the connection or the connection was released"
             ) from self._buffer_error
 
     def _store_buffered_result(

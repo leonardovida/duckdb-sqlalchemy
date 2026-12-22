@@ -67,7 +67,9 @@ import the package root.
   `duckdb_constraints()`, ...), not the `pg_catalog` emulation, and resolve
   each unqualified name to one database and schema the way DuckDB binds it.
 - Every cursor shares one DuckDB connection and its single open result, so
-  buffer an unread tuple result before another statement replaces it. Fetch
+  buffer an unread tuple result before another statement replaces it. A rollback
+  or close keeps a bounded number of unread rows, and a longer result raises on
+  later fetches instead of looking empty. Fetch
   failures propagate. An active public Arrow batch reader owns its result until
   exhausted or closed; replacement queries fail before executing.
 - On DuckDB 2.0 a statement executed with `duckdb_arrow=True` runs as a
