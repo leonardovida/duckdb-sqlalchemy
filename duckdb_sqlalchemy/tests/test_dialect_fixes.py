@@ -682,7 +682,8 @@ def test_rollback_does_not_buffer_partly_read_result(engine: Engine) -> None:
         conn.rollback()
 
     assert list(getattr(cursor, "_buffered_rows", [])) == []
-    assert cursor.fetchone() is None
+    with pytest.raises(sa_exc.InvalidRequestError, match="Read the rows before"):
+        cursor.fetchone()
 
 
 def test_search_path_into_other_database_is_reflected(engine: Engine) -> None:

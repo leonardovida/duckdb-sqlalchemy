@@ -18,6 +18,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **Results read after their connection is released**. A result that is still referenced when its connection rolls back, closes or returns to the pool now keeps up to 10,000 unread rows. Reading more than that raises `InvalidRequestError`. Both cases previously returned no rows and no error, so review code that fetched rows after a `with engine.connect()` block for missing data. Read larger results inside the block. An unread `duckdb_arrow=True` statement that runs as a relation raises as well. [#264](https://github.com/leonardovida/duckdb-sqlalchemy/pull/264)
+
 ## [2.0.1.7](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.6...v2.0.1.7) (2026-12-22)
 
 - **Bulk inserts from 1,000 rows**. The default `duckdb_copy_threshold` is now 1000 instead of 10000, so eligible inserts of 1,000 to 9,999 rows load through one registered Arrow table (pandas as a fallback) when either library is installed. They are several times faster and `rowcount` reports the whole batch instead of the last page. Batches whose values Arrow or pandas would change still use the ordinary path. To keep the old limit, pass `execution_options={"duckdb_copy_threshold": 10000}` to `create_engine()`. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)

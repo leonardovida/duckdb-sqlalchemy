@@ -8,6 +8,10 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+### Bug Fixes
+
+- Results fetched after their connection closes, rolls back or returns to the pool keep their rows, up to 10,000 unread rows. Larger results raise `InvalidRequestError`. They previously came back empty without an error, which broke tools such as Great Expectations. [#264](https://github.com/leonardovida/duckdb-sqlalchemy/pull/264)
+
 ## [2.0.1.7](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.6...v2.0.1.7) (2026-12-22)
 
 ### Highlights
