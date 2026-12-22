@@ -18,6 +18,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+## [2.0.1.8](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.7...v2.0.1.8) (2026-12-22)
+
 - **Results read after their connection is released**. A result that is still referenced when its connection rolls back, closes or returns to the pool now keeps up to 10,000 unread rows. Reading more than that raises `InvalidRequestError`. Both cases previously returned no rows and no error, so review code that fetched rows after a `with engine.connect()` block for missing data. Read larger results inside the block. An unread `duckdb_arrow=True` statement that runs as a relation raises as well. [#264](https://github.com/leonardovida/duckdb-sqlalchemy/pull/264)
 
 ## [2.0.1.7](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.6...v2.0.1.7) (2026-12-22)
