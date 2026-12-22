@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import warnings
 from itertools import cycle
 from typing import (
@@ -26,6 +27,7 @@ from sqlalchemy.pool import Pool, QueuePool
 
 from ._query import merge_query_mappings, stringify_query_value
 from ._supports import duckdb_version
+from .url import database_from_path
 
 DBINSTANCE_INACTIVITY_TTL_KEY = "dbinstance_inactivity_ttl"
 MOTHERDUCK_DBINSTANCE_INACTIVITY_TTL_KEY = "motherduck_dbinstance_inactivity_ttl"
@@ -543,6 +545,16 @@ def stable_session_name(
     salt: Optional[str] = None,
     length: int = 16,
 ) -> str:
+    """Hash a user or tenant ID into a ``session_name`` that stays the same.
+
+    MotherDuck routes connections with the same ``session_name`` to the same
+    read-scaling duckling, so a user keeps a warm cache. The hash keeps the ID
+    itself out of URLs. ``salt`` separates applications that share IDs::
+
+        create_motherduck_engine(
+            database="md:my_db", session_name=stable_session_name(user_id)
+        )
+    """
     if length <= 0:
         raise ValueError("length must be positive")
     payload = str(value)
@@ -635,7 +647,9 @@ def _private_query(url: SAURL) -> Dict[str, Any]:
     }
 
 
-def _normalize_path_item(path: Union[str, SAURL]) -> SAURL:
+def _normalize_path_item(path: Union[str, "os.PathLike[str]", SAURL]) -> SAURL:
+    if isinstance(path, os.PathLike):
+        path = database_from_path(path)
     if isinstance(path, str) and path.startswith("duckdb://"):
         path = sa_make_url(path)
     if isinstance(path, SAURL):
@@ -690,11 +704,21 @@ def _copy_connect_params(params: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def create_engine_from_paths(
-    paths: Sequence[Union[str, SAURL]],
+    paths: Sequence[Union[str, "os.PathLike[str]", SAURL]],
     *,
     connect_args: Optional[Mapping[str, Any]] = None,
     **engine_kwargs: Any,
 ) -> sqlalchemy.engine.Engine:
+    """Create one engine whose pool spreads connections over several databases.
+
+    Each new connection opens the next path in turn. ``paths`` holds file
+    names, :class:`pathlib.Path` objects, MotherDuck names or URLs of databases
+    with the same tables, such as copies used for reading. Remaining keyword
+    arguments go to ``sqlalchemy.create_engine``. Pool sizing arguments select
+    ``QueuePool``::
+
+        engine = create_engine_from_paths(["md:db_a", "md:db_b"], pool_size=4)
+    """
     if not paths:
         raise ValueError("paths must not be empty")
 
@@ -702,7 +726,7 @@ def create_engine_from_paths(
     if len({url.drivername for url in urls}) != 1:
         raise ValueError("all paths must use the same drivername")
 
-    from . import Dialect  # avoid import cycle
+    from ._dialect import Dialect  # avoid import cycle
 
     connect_params = []
     contexts = set()

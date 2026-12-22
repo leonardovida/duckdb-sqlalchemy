@@ -97,15 +97,15 @@ with engine.begin() as conn:
     assert conn.scalar(text("SELECT count(*) FROM people")) == 2
 ```
 
-For rows already in Python, eligible batches of at least 10,000 rows can use
-the [bulk insert path](performance.html#ordinary-and-bulk-inserts). Lower
+For rows already in Python, eligible batches of at least 1,000 rows use the
+[bulk insert path](performance.html#ordinary-and-bulk-inserts). Lower
 `duckdb_copy_threshold` to consider smaller batches, or set it to 0 to disable
 it. This configuration example appends two more rows, below the new threshold.
 
 ```python
 rows = [{"id": 3, "name": "Lin"}, {"id": 4, "name": "Kai"}]
 with engine.begin() as conn:
-    conn = conn.execution_options(duckdb_copy_threshold=1000)
+    conn = conn.execution_options(duckdb_copy_threshold=500)
     conn.execute(people.insert(), rows)
 ```
 

@@ -583,6 +583,15 @@ def copy_from_parquet(
     columns: Optional[Sequence[str]] = None,
     **options: Any,
 ) -> Any:
+    """Load a Parquet file, glob or URL into an existing table with COPY.
+
+    ``columns`` lists the target columns when the file does not fill all of
+    them in table order. ``options`` are DuckDB COPY options. The connection
+    owns the transaction, so commit it or use ``engine.begin()``::
+
+        with engine.begin() as conn:
+            copy_from_parquet(conn, orders, "orders.parquet")
+    """
     return _copy_from_file(
         connection,
         table,
@@ -601,6 +610,12 @@ def copy_from_csv(
     columns: Optional[Sequence[str]] = None,
     **options: Any,
 ) -> Any:
+    """Load a CSV file, glob or URL into an existing table with COPY.
+
+    ``columns`` lists the target columns in file order. ``options`` are DuckDB
+    CSV options such as ``header=True`` or ``delim="|"``. The connection owns
+    the transaction, so commit it or use ``engine.begin()``.
+    """
     return _copy_from_file(
         connection,
         table,
@@ -641,6 +656,17 @@ def copy_from_rows(
     strict: bool = False,
     **copy_options: Any,
 ) -> Any:
+    """Stream Python rows into an existing table through temporary CSV files.
+
+    Use it for an iterable too large to hold in memory. For a list of rows,
+    ``conn.execute(table.insert(), rows)`` is simpler and keeps every type, and
+    :func:`insert_from_arrow` is faster for typed data.
+
+    ``rows`` yields mappings or sequences. ``columns`` names the target columns
+    and is required for sparse mappings. Each ``chunk_size`` rows become one
+    COPY. ``copy_options`` are DuckDB CSV options. Binary, nested and interval values
+    raise ``TypeError``.
+    """
     if not isinstance(strict, bool):
         raise TypeError("strict must be a boolean")
     normalized_options: Dict[str, Any] = {}

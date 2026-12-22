@@ -18,6 +18,15 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+## [2.0.1.7](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.6...v2.0.1.7) (2026-12-22)
+
+- **Bulk inserts from 1,000 rows**. The default `duckdb_copy_threshold` is now 1000 instead of 10000, so eligible inserts of 1,000 to 9,999 rows load through one registered Arrow table (pandas as a fallback) when either library is installed. They are several times faster and `rowcount` reports the whole batch instead of the last page. Batches whose values Arrow or pandas would change still use the ordinary path. To keep the old limit, pass `execution_options={"duckdb_copy_threshold": 10000}` to `create_engine()`. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- **`read_only` in URLs**. `duckdb:///file.duckdb?read_only=true` now opens the file read-only. It previously opened the file for writing, created a missing file and then failed with an unrecognized configuration parameter. The value must be a boolean word such as `true` or `false`, and `connect_args={"read_only": ...}` wins over the URL. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- **Schemas named `pg_...`**. Reflection now includes user schemas such as `pg_raw`. Only `pg_catalog` stays hidden. Tools that list every schema, including Alembic with `include_schemas=True`, can report tables they skipped before. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- **PostgreSQL `JSONB` columns**. `JSONB` now creates a DuckDB `JSON` column instead of failing with an unknown type. JSONB operators such as `contains()` and `has_key()` are not translated. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- **Internal modules moved**. The dialect code left `duckdb_sqlalchemy/__init__.py` for private modules. Every name in `__all__` and every public class still imports from `duckdb_sqlalchemy`. Code that imported underscore names or re-exported SQLAlchemy names from the package root must import them from their source. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+- **Hints on errors**. On Python 3.11 and newer, common DuckDB errors carry an exception note with a fix and a documentation link. Exception types and `str(exc)` are unchanged. Tests that compare full tracebacks can see the extra lines. [#263](https://github.com/leonardovida/duckdb-sqlalchemy/pull/263)
+
 ## [2.0.1.6](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.5...v2.0.1.6) (2026-12-18)
 
 - **CSV row integrity**. `copy_from_rows()` now raises `ValueError` for zero-value rows, empty mapping projections, empty header column lists and inconsistent widths in normal imports. Give sparse mappings an explicit non-empty `columns` list. Use `null_padding=True` for intentional short rows. Review earlier imports for missing rows or extra trailing empty values that DuckDB 1.x could discard. Leading U+FEFF characters now survive chunk boundaries. [#260](https://github.com/leonardovida/duckdb-sqlalchemy/pull/260)

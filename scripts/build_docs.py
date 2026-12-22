@@ -86,14 +86,17 @@ def build(site: Path) -> None:
     (site / "llms.txt").write_text(guide_index, encoding="utf-8")
     full = [guide_index]
     for name in pages:
-        if name in {"index.html", "breaking-changes.html"}:
+        if name == "index.html":
             continue
         source = (ROOT / "docs" / name).with_suffix(".md")
         body = source.read_text(encoding="utf-8").split("\n---\n", 1)[1]
         body = re.sub(
             r"\]\(([^)]+)\)", lambda m: "](" + urljoin(BASE + name, m[1]) + ")", body
         )
-        full.append(body.strip())
+        body = body.strip()
+        (site / name).with_suffix(".md").write_text(body + "\n", encoding="utf-8")
+        if name != "breaking-changes.html":
+            full.append(body)
     (site / "llms-full.txt").write_text("\n\n".join(full) + "\n", encoding="utf-8")
 
     def check(origin: str, link: str) -> None:

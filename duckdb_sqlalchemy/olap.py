@@ -1,3 +1,10 @@
+"""Table functions: DuckDB file readers, Quack queries and MotherDuck helpers.
+
+Every helper returns a SQLAlchemy expression and runs nothing by itself. The
+``md_*`` helpers take SQL parameters as keywords. ``columns=`` replaces the
+default result columns, which follow the installed DuckDB version.
+"""
+
 import os
 import warnings
 from functools import lru_cache
@@ -395,6 +402,18 @@ def table_function(
     columns: Optional[Union[Iterable[str], Mapping[str, str]]] = None,
     **kwargs: Any,
 ) -> Any:
+    """Call any DuckDB table function and name its result columns.
+
+    Positional arguments and extra keywords become the function's arguments.
+    ``columns`` names the result columns, so ``result.c.<name>`` works. Pass a
+    ``{name: type}`` mapping to also send DuckDB's ``columns`` parameter::
+
+        series = table_function("range", 3, columns=["range"])
+        select(series.c.range)
+
+    Without ``columns`` the result has no ``.c``. Use it as
+    ``select(text("*")).select_from(...)``.
+    """
     # Keep table_function(name="...") working. With a positional function
     # name, name= is a DuckDB argument (required by md_create_flight).
     if isinstance(function_name, _MissingFunctionName):
@@ -441,6 +460,18 @@ def _read_csv_function(
 def read_parquet(
     path: _PathArg, *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Read Parquet files as a table inside a ``select()``.
+
+    ``path`` is a path, a glob, a URL or a list of them. ``columns`` names the
+    columns to use as ``result.c.<name>``. Other keywords are DuckDB
+    ``read_parquet`` options such as ``hive_partitioning=True``::
+
+        orders = read_parquet("orders/*.parquet", columns=["id", "amount"])
+        select(func.sum(orders.c.amount))
+
+    Without ``columns``, select everything with
+    ``select(text("*")).select_from(read_parquet(path))``.
+    """
     return table_function("read_parquet", _coerce_path(path), columns=columns, **kwargs)
 
 
@@ -450,6 +481,15 @@ def read_csv(
     columns: Optional[Union[Iterable[str], Mapping[str, str]]] = None,
     **kwargs: Any,
 ) -> Any:
+    """Read CSV files as a table inside a ``select()``.
+
+    ``columns`` names the columns to use as ``result.c.<name>``. Pass a mapping
+    of names to DuckDB types to set the types instead of detecting them. Other
+    keywords are DuckDB ``read_csv`` options such as ``delim`` or ``header``::
+
+        events = read_csv("events.csv", columns={"id": "BIGINT", "ts": "TIMESTAMP"})
+        select(events.c.id, events.c.ts)
+    """
     return _read_csv_function("read_csv", path, columns, kwargs)
 
 
@@ -459,6 +499,7 @@ def read_csv_auto(
     columns: Optional[Union[Iterable[str], Mapping[str, str]]] = None,
     **kwargs: Any,
 ) -> Any:
+    """Call DuckDB's ``read_csv_auto``, an alias of :func:`read_csv`."""
     return _read_csv_function("read_csv_auto", path, columns, kwargs)
 
 
@@ -469,6 +510,10 @@ def pragma_storage_info(
     columns: Optional[Iterable[str]] = None,
     **kwargs: Any,
 ) -> Any:
+    """Show how DuckDB stores a table: segments, compression and row groups.
+
+    ``include_segment_info=True`` adds ``segment_info`` on DuckDB 2.0 and newer.
+    """
     if include_segment_info is not None:
         kwargs["include_segment_info"] = include_segment_info
     return table_function(
@@ -495,10 +540,26 @@ def quack_query(
     columns: Optional[Iterable[str]] = None,
     **kwargs: Any,
 ) -> Any:
+    """Run one stateless query on a remote DuckDB server over Quack.
+
+    ``columns`` names the result columns. For transactions or reflection on the
+    server, connect with a ``duckdb+quack://`` URL instead.
+    """
     return table_function("quack_query", uri, query, columns=columns, **kwargs)
 
 
 def prompt_jev(value: Any, instructions: Optional[Any] = None, **kwargs: Any) -> Any:
+    """Classify or score text and images with MotherDuck's ``prompt_jev``.
+
+    Name one question type: ``noul`` (yes or no, the default), ``choice``,
+    ``multiple_choice``, ``score`` or ``box``, or pass ``questions``::
+
+        prompt_jev(
+            tickets.c.body, "Which team?", choice=["billing", "technical"]
+        )
+
+    Calls consume MotherDuck AI Units.
+    """
     args = (value,) if instructions is None else (value, instructions)
     return table_function("prompt_jev", *args, **kwargs)
 
@@ -671,6 +732,7 @@ def _compatibility_subquery(
 
 
 def md_user_info(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Describe the signed-in MotherDuck user and organization."""
     default_columns = (
         MOTHERDUCK_USER_INFO_REGION_COLUMNS
         if _client_at_least("1.5.3")
@@ -685,6 +747,10 @@ def md_user_info(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> A
 
 
 def md_list_dives(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """List Dives.
+
+    SQL parameters: limit, offset, include_org_shares.
+    """
     return _motherduck_metadata_function(
         "md_list_dives",
         _dive_summary_columns(include_required_resources=True),
@@ -694,6 +760,7 @@ def md_list_dives(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> 
 
 
 def md_access_tokens(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """List the signed-in user's access tokens, without their values."""
     return _motherduck_metadata_function(
         "md_access_tokens",
         MOTHERDUCK_ACCESS_TOKENS_COLUMNS,
@@ -703,24 +770,42 @@ def md_access_tokens(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) 
 
 
 def md_list_guides(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """List Guides.
+
+    SQL parameters: topic, reference, limit, offset.
+    """
     return _motherduck_metadata_function(
         "md_list_guides", MOTHERDUCK_GUIDE_COLUMNS, columns=columns, **kwargs
     )
 
 
 def md_get_guide(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Read one Guide with its content.
+
+    SQL parameters: id (required), version.
+    """
     return _motherduck_metadata_function(
         "md_get_guide", MOTHERDUCK_GUIDE_DETAIL_COLUMNS, columns=columns, **kwargs
     )
 
 
 def md_create_guide(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Create a Guide. Runs when the statement executes.
+
+    SQL parameters: title and content (required), topic, description, access,
+    change_comment, external_id, references.
+    """
     return _motherduck_metadata_function(
         "md_create_guide", MOTHERDUCK_GUIDE_WRITE_COLUMNS, columns=columns, **kwargs
     )
 
 
 def md_update_guide(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Publish a new version of a Guide. Runs when the statement executes.
+
+    SQL parameters: id and content (required), change_comment, external_id,
+    references.
+    """
     return _motherduck_metadata_function(
         "md_update_guide", MOTHERDUCK_GUIDE_WRITE_COLUMNS, columns=columns, **kwargs
     )
@@ -729,6 +814,10 @@ def md_update_guide(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -
 def md_update_guide_metadata(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Change the title, topic or description of a Guide. Runs when the statement executes.
+
+    SQL parameters: id (required), title, topic, description.
+    """
     return _motherduck_metadata_function(
         "md_update_guide_metadata",
         MOTHERDUCK_GUIDE_COLUMNS,
@@ -740,6 +829,10 @@ def md_update_guide_metadata(
 def md_set_guide_access(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Change who can read a Guide. Runs when the statement executes.
+
+    SQL parameters: id and access (required).
+    """
     return _motherduck_metadata_function(
         "md_set_guide_access", MOTHERDUCK_GUIDE_COLUMNS, columns=columns, **kwargs
     )
@@ -748,6 +841,10 @@ def md_set_guide_access(
 def md_list_guide_versions(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """List the versions of a Guide.
+
+    SQL parameters: id (required), limit, offset.
+    """
     return _motherduck_metadata_function(
         "md_list_guide_versions",
         MOTHERDUCK_GUIDE_VERSION_COLUMNS,
@@ -757,12 +854,22 @@ def md_list_guide_versions(
 
 
 def md_delete_guide(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Delete a Guide. Runs when the statement executes.
+
+    SQL parameters: id (required).
+    """
     return _motherduck_metadata_function(
         "md_delete_guide", ("success",), columns=columns, **kwargs
     )
 
 
 def md_create_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Create a Flight, a Python program MotherDuck runs. Runs when the statement executes.
+
+    SQL parameters: name and source_code (required), schedule_cron,
+    requirements_txt, config, access_token_name, flight_secret_names,
+    max_runtime_sec, instance_type, metadata.
+    """
     _validate_flight_config(kwargs)
     _validate_flight_metadata(kwargs)
     return _motherduck_metadata_function(
@@ -793,6 +900,10 @@ def md_list_github_installations(*, columns: Optional[Iterable[str]] = None) -> 
 
 
 def md_list_flights(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """List Flights.
+
+    SQL parameters: owner_only, limit, offset.
+    """
     return _motherduck_metadata_function(
         "md_list_flights",
         _flight_summary_columns(),
@@ -807,6 +918,10 @@ def md_flights(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any
 
 
 def md_get_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Read one Flight.
+
+    SQL parameters: flight_id (required).
+    """
     return _motherduck_metadata_function(
         "md_get_flight",
         _flight_summary_columns(),
@@ -816,6 +931,12 @@ def md_get_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> 
 
 
 def md_update_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Change a Flight. Runs when the statement executes.
+
+    SQL parameters: flight_id (required), name, schedule_cron, source_code,
+    requirements_txt, config, access_token_name, flight_secret_names,
+    max_runtime_sec, instance_type, metadata.
+    """
     _validate_flight_config(kwargs)
     _validate_flight_metadata(kwargs)
     return _motherduck_metadata_function(
@@ -839,6 +960,10 @@ def md_update_flight_from_github(
 
 
 def md_delete_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Delete a Flight. Runs when the statement executes.
+
+    SQL parameters: flight_id (required).
+    """
     return _motherduck_metadata_function(
         "md_delete_flight",
         MOTHERDUCK_DELETE_FLIGHT_COLUMNS,
@@ -848,6 +973,10 @@ def md_delete_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) 
 
 
 def md_run_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Start a run of a Flight. Runs when the statement executes.
+
+    SQL parameters: flight_id (required), config.
+    """
     _validate_flight_config(kwargs)
     return _motherduck_metadata_function(
         "md_run_flight",
@@ -860,6 +989,10 @@ def md_run_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> 
 def md_cancel_flight_run(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Cancel a Flight run. Runs when the statement executes.
+
+    SQL parameters: flight_id and run_number (required).
+    """
     return _motherduck_metadata_function(
         "md_cancel_flight_run",
         MOTHERDUCK_CANCEL_FLIGHT_RUN_COLUMNS,
@@ -869,6 +1002,10 @@ def md_cancel_flight_run(
 
 
 def md_get_flight_run(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Read one Flight run.
+
+    SQL parameters: flight_id and run_number (required).
+    """
     return _motherduck_metadata_function(
         "md_get_flight_run",
         _flight_run_columns(),
@@ -880,6 +1017,10 @@ def md_get_flight_run(*, columns: Optional[Iterable[str]] = None, **kwargs: Any)
 def md_list_flight_runs(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """List the runs of a Flight.
+
+    SQL parameters: flight_id (required), limit, offset.
+    """
     return _motherduck_metadata_function(
         "md_list_flight_runs",
         _flight_run_columns(),
@@ -903,6 +1044,10 @@ def md_flight_usage(*, columns: Optional[Iterable[str]] = None) -> Any:
 def md_get_flight_logs(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Read the logs of a Flight run.
+
+    SQL parameters: flight_id and run_number (required), limit, offset.
+    """
     return _motherduck_metadata_function(
         "md_get_flight_logs",
         _flight_log_columns(),
@@ -928,7 +1073,11 @@ def md_list_flight_versions(
     include_origin: bool = False,
     **kwargs: Any,
 ) -> Any:
-    """Set include_origin to expose GitHub provenance on updated extensions."""
+    """List the versions of a Flight.
+
+    SQL parameters: flight_id (required), limit, offset.
+    ``include_origin=True`` adds GitHub provenance on updated extensions.
+    """
     return _motherduck_metadata_function(
         "md_list_flight_versions",
         _flight_version_columns(include_source=False, include_origin=include_origin),
@@ -950,7 +1099,11 @@ def md_get_flight_version(
     include_origin: bool = False,
     **kwargs: Any,
 ) -> Any:
-    """Set include_origin to expose GitHub provenance on updated extensions."""
+    """Read one version of a Flight.
+
+    SQL parameters: flight_id and version_number (required).
+    ``include_origin=True`` adds GitHub provenance on updated extensions.
+    """
     return _motherduck_metadata_function(
         "md_get_flight_version",
         _flight_version_columns(include_source=True, include_origin=include_origin),
@@ -1083,6 +1236,11 @@ def md_get_job_version(
 
 
 def md_create_dive(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Create a Dive. Runs when the statement executes.
+
+    SQL parameters: title and content (required), description, required_resources,
+    api_version.
+    """
     return _motherduck_metadata_function(
         "md_create_dive",
         _dive_detail_columns(),
@@ -1094,6 +1252,10 @@ def md_create_dive(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) ->
 def md_update_dive_metadata(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Rename or describe a Dive. Runs when the statement executes.
+
+    SQL parameters: id (required), title, description.
+    """
     return _motherduck_metadata_function(
         "md_update_dive_metadata",
         _dive_summary_columns(include_required_resources=False),
@@ -1105,6 +1267,10 @@ def md_update_dive_metadata(
 def md_update_dive_status(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Set the status of a Dive. Runs when the statement executes.
+
+    SQL parameters: id and status (required), version.
+    """
     return _motherduck_metadata_function(
         "md_update_dive_status",
         _dive_summary_columns(include_required_resources=False),
@@ -1116,6 +1282,11 @@ def md_update_dive_status(
 def md_update_dive_content(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Publish a new version of a Dive. Runs when the statement executes.
+
+    SQL parameters: id and content (required), description, required_resources,
+    api_version.
+    """
     return _motherduck_metadata_function(
         "md_update_dive_content",
         MOTHERDUCK_DIVE_VERSION_COLUMNS,
@@ -1125,6 +1296,10 @@ def md_update_dive_content(
 
 
 def md_get_dive(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Read one Dive with its content.
+
+    SQL parameters: id (required).
+    """
     return _motherduck_metadata_function(
         "md_get_dive",
         (*_dive_detail_columns(), "content"),
@@ -1136,6 +1311,10 @@ def md_get_dive(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> An
 def md_list_dive_versions(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """List the versions of a Dive.
+
+    SQL parameters: id (required), limit, offset.
+    """
     return _motherduck_metadata_function(
         "md_list_dive_versions",
         MOTHERDUCK_DIVE_VERSION_COLUMNS,
@@ -1147,6 +1326,10 @@ def md_list_dive_versions(
 def md_get_dive_version(
     *, columns: Optional[Iterable[str]] = None, **kwargs: Any
 ) -> Any:
+    """Read one version of a Dive.
+
+    SQL parameters: id and version (required).
+    """
     return _motherduck_metadata_function(
         "md_get_dive_version",
         MOTHERDUCK_GET_DIVE_VERSION_COLUMNS,
@@ -1156,6 +1339,10 @@ def md_get_dive_version(
 
 
 def md_delete_dive(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+    """Delete a Dive. Runs when the statement executes.
+
+    SQL parameters: id (required).
+    """
     return _motherduck_metadata_function(
         "md_delete_dive",
         MOTHERDUCK_DELETE_DIVE_COLUMNS,

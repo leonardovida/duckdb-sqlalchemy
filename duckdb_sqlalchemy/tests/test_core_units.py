@@ -29,14 +29,7 @@ from duckdb_sqlalchemy import (
     ConnectionWrapper,
     CursorWrapper,
     Dialect,
-    _apply_motherduck_defaults,
-    _is_idempotent_statement,
-    _is_transient_error,
-    _looks_like_motherduck,
-    _normalize_execution_options,
-    _normalize_motherduck_config,
-    _parse_register_params,
-    _pool_override_from_url,
+    _ddl,
     create_engine_from_paths,
     olap,
     stable_session_hint,
@@ -44,6 +37,17 @@ from duckdb_sqlalchemy import (
 )
 from duckdb_sqlalchemy import datatypes as dt
 from duckdb_sqlalchemy import motherduck as md
+from duckdb_sqlalchemy._connect import (
+    _apply_motherduck_defaults,
+    _normalize_motherduck_config,
+)
+from duckdb_sqlalchemy._dbapi import _parse_register_params
+from duckdb_sqlalchemy._execution import _normalize_execution_options
+from duckdb_sqlalchemy._pool import _looks_like_motherduck, _pool_override_from_url
+from duckdb_sqlalchemy._statements import (
+    _is_idempotent_statement,
+    _is_transient_error,
+)
 from duckdb_sqlalchemy.bulk import copy_from_csv, copy_from_rows
 from duckdb_sqlalchemy.config import TYPES, ConfigValue, apply_config, get_core_config
 
@@ -1237,7 +1241,7 @@ def test_reserved_words_load_once_during_concurrent_engine_startup(monkeypatch) 
         finally:
             engine.dispose()
 
-    duckdb_sqlalchemy._load_reserved_words.cache_clear()
+    _ddl._load_reserved_words.cache_clear()
     monkeypatch.setattr(duckdb, "cursor", counted_cursor)
 
     with ThreadPoolExecutor(max_workers=start.parties) as executor:
@@ -1251,11 +1255,11 @@ def test_reserved_words_load_once_during_concurrent_engine_startup(monkeypatch) 
     ("handler", "expected_statement"),
     [
         (
-            duckdb_sqlalchemy._create_implicit_sequences,
+            _ddl._create_implicit_sequences,
             "CREATE SEQUENCE IF NOT EXISTS events_id_seq",
         ),
         (
-            duckdb_sqlalchemy._drop_implicit_sequences,
+            _ddl._drop_implicit_sequences,
             "DROP SEQUENCE IF EXISTS events_id_seq",
         ),
     ],

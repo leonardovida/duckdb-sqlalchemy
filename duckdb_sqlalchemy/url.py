@@ -1,5 +1,7 @@
 import warnings
-from typing import Any, Mapping, Optional
+from os import PathLike, fspath
+from pathlib import PurePath
+from typing import Any, Mapping, Optional, Union
 
 from sqlalchemy.engine import URL as SAURL
 
@@ -8,26 +10,40 @@ from ._query import merge_query_mappings
 __all__ = ["URL", "make_url"]
 
 
+def database_from_path(path: Union[str, "PathLike[str]"]) -> str:
+    """Return the database part of a URL, with forward slashes on Windows."""
+    return path.as_posix() if isinstance(path, PurePath) else fspath(path)
+
+
 def URL(
     *,
-    database: str = ":memory:",
+    database: Union[str, "PathLike[str]"] = ":memory:",
     query: Optional[Mapping[str, Any]] = None,
     **kwargs: Any,
 ) -> SAURL:
-    """
-    Build a SQLAlchemy URL for duckdb-sqlalchemy.
+    """Build a ``duckdb://`` URL without quoting it by hand.
 
-    All keyword arguments are treated as DuckDB config options (URL query params).
+    ``database`` is ``":memory:"``, a file name or :class:`pathlib.Path`, or a
+    MotherDuck name such as ``"md:my_db"``. Other keyword arguments become URL
+    query parameters, which hold DuckDB settings::
+
+        create_engine(URL(database=Path("data") / "shop.duckdb", threads=4))
+        create_engine(URL(database="shop.duckdb", read_only=True))
+
+    For MotherDuck options, :func:`~duckdb_sqlalchemy.MotherDuckURL` also
+    validates the database name.
     """
 
     query_dict = merge_query_mappings(query, kwargs)
 
-    return SAURL.create("duckdb", database=database, query=query_dict)
+    return SAURL.create(
+        "duckdb", database=database_from_path(database), query=query_dict
+    )
 
 
 def make_url(
     *,
-    database: str = ":memory:",
+    database: Union[str, "PathLike[str]"] = ":memory:",
     query: Optional[Mapping[str, Any]] = None,
     **kwargs: Any,
 ) -> SAURL:

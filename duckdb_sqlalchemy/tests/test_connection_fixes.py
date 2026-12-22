@@ -20,11 +20,11 @@ from duckdb_sqlalchemy import (
     Dialect,
     DuckDBEngineWarning,
     MotherDuckURL,
-    _apply_motherduck_defaults,
     create_engine_from_paths,
     create_motherduck_engine,
 )
 from duckdb_sqlalchemy import motherduck as md
+from duckdb_sqlalchemy._connect import _apply_motherduck_defaults
 from duckdb_sqlalchemy.url import make_url
 
 EXAMPLES_DIR = Path(__file__).resolve().parents[2] / "examples"

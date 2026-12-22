@@ -5,9 +5,24 @@
 `duckdb_sqlalchemy` is a small SQLAlchemy dialect package with a few clear
 boundaries:
 
-- `duckdb_sqlalchemy/__init__.py` contains the dialect, the DBAPI shim, the
-  connection and cursor wrappers (shared-result buffering, DML rowcount), the
-  statement and DDL compilers, the execution context, and reflection.
+- `duckdb_sqlalchemy/__init__.py` exports the public API and holds no logic.
+  Names outside `__all__` stay importable for older code.
+- `duckdb_sqlalchemy/_dialect.py` holds `Dialect` and `QuackDialect`:
+  connecting, transactions, disconnect detection, retries, and the bulk-insert
+  path.
+- `duckdb_sqlalchemy/_reflection.py` holds `ReflectionDialect`, the base class
+  of `Dialect` with every `get_*` reflection method, and the inspector.
+- `duckdb_sqlalchemy/_dbapi.py` is the DBAPI shim: the connection and cursor
+  wrappers (shared-result buffering, DML row counts, raw transaction statements).
+- `duckdb_sqlalchemy/_execution.py` is the execution context: execution
+  options, RETURNING rows and Arrow results.
+- `duckdb_sqlalchemy/_compiler.py` compiles statements and holds the types whose
+  SQL or values differ from PostgreSQL. `_ddl.py` quotes identifiers, creates
+  implicit sequences, and compiles DDL and type names.
+- `duckdb_sqlalchemy/_connect.py` turns URL and `connect_args` settings into
+  `duckdb.connect()` arguments.
+- `duckdb_sqlalchemy/_hints.py` attaches notes to common DuckDB errors, and
+  `__main__.py` is the `python -m duckdb_sqlalchemy` diagnostic.
 - `duckdb_sqlalchemy/_quack.py` validates the Quack URL, attaches the server
   and establishes the proxy before the first transaction. `_prepared.py`
   adapts parameter binding for clients that cannot forward it natively.
@@ -37,6 +52,10 @@ boundaries:
   (`duckdb_arrow` results and owned batch readers), `_checkpoint.py` (`checkpoint()`), `_query.py` (URL
   query coercion), `_validation.py` (identifier checks), and `capabilities.py`
   / `_supports.py` (DuckDB version feature flags).
+
+Imports go one way: `__init__` imports `_dialect`, which imports `_reflection`,
+`_execution`, `_compiler`, `_ddl`, `_dbapi` and `_connect`. Those modules never
+import the package root.
 
 ## Invariants
 

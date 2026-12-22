@@ -27,12 +27,8 @@ from sqlalchemy import inspect, schema, text
 from sqlalchemy import types as sqltypes
 from sqlalchemy.ext.compiler import compiles
 
-from . import (
-    DuckDBInspector,
-    _column_needs_implicit_sequence,
-    _implicit_sequence_ddl_name,
-    _strip_enclosing_parentheses,
-)
+from ._ddl import _column_needs_implicit_sequence, _implicit_sequence_ddl_name
+from ._reflection import DuckDBInspector, _strip_enclosing_parentheses
 from ._supports import duckdb_version
 from .datatypes import (
     DuckDBInteger,

@@ -84,6 +84,8 @@ h4 { font-size: 1.08rem; margin-top: 1.6rem }
 .toc a { font-size: 14px; color: var(--quiet); padding-left: 14px; border-left: 2px solid var(--line); overflow-wrap: anywhere }
 .toc [aria-current] { color: var(--green); border-color: var(--green); font-weight: 700 }
 .back { display: none }
+.copy-page { font: 600 14px "DM Sans", sans-serif; color: var(--ink); border: 1px solid #c9d6cb; border-radius: 8px; padding: 7px 12px; margin-top: 1.2rem }
+.copy-page:hover { border-color: var(--green) }
 .source { justify-content: space-between; font-size: 15px; border-top: 1px solid var(--line); margin-top: 3rem; padding-top: 1rem }
 article h1 + p { font-size: 1.15rem; line-height: 1.6 }
 article li + li { margin-top: .5em }

@@ -21,7 +21,7 @@
     }
   </script>
   {% else %}
-  <link rel="alternate" type="text/markdown" href="https://raw.githubusercontent.com/leonardovida/duckdb-sqlalchemy/main/docs/{{ page.name }}">
+  <link rel="alternate" type="text/markdown" href="{{ page.name }}">
   {% endif %}
   <link rel="alternate" type="text/plain" title="Guide index for agents" href="{{ '/llms.txt' | relative_url }}">
   <link rel="icon" href="{{ '/assets/duck.svg' | relative_url }}" type="image/svg+xml">
@@ -84,7 +84,8 @@
       <a class="back" href="{{ '/#guides' | relative_url }}">← All guides</a>
       <article>{{ content }}</article>
       <div class="source">
-        <a href="{{ site.repo_url }}/blob/main/docs/{{ page.name }}">View Markdown</a>
+        <a href="{{ page.name }}">View Markdown</a>
+        <a href="{{ site.repo_url }}/blob/main/docs/{{ page.name }}">Edit on GitHub</a>
         <a href="#main">Back to top ↑</a>
       </div>
     </main>

@@ -66,7 +66,7 @@ with engine.connect() as conn:
     print(conn.execute(text("SELECT sum(amount) FROM demo_orders")).scalar_one())  # 30
 ```
 
-For an existing file, use `connect_args={"read_only": True}` to catch path
+For an existing file, use `?read_only=true` in the URL to catch path
 mistakes before accidentally creating a new database. See
 [pooling and concurrency](configuration.html#pool-defaults-and-concurrency).
 

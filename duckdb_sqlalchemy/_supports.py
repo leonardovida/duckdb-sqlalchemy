@@ -16,6 +16,12 @@ else:
 _capabilities = get_capabilities(duckdb.__version__)
 duckdb_version = _capabilities.version
 has_uhugeint_support = _capabilities.supports_uhugeint
+supports_attach: bool = _capabilities.supports_attach
+supports_user_agent: bool = _capabilities.supports_user_agent
+
+
+class DuckDBEngineWarning(Warning):
+    """Warning about a setting or integration the dialect could not apply."""
 
 
 def has_comment_support() -> bool:

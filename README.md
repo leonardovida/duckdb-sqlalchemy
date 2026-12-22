@@ -122,6 +122,31 @@ with create_engine("duckdb:///:memory:").connect() as conn:
 or [join a snapshot to a live table](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/examples/snapshot_live_join.py).
 Install `"duckdb-sqlalchemy[arrow,pandas]"` for the optional Arrow and pandas integrations.
 
+## Work with a coding agent
+
+The package describes itself, so an agent can start from the installed copy.
+
+```sh
+python -m duckdb_sqlalchemy --json
+python -c "import duckdb_sqlalchemy; help(duckdb_sqlalchemy.read_parquet)"
+```
+
+The first command reports versions, checks the `duckdb://` engine and flags a
+conflicting `duckdb-engine` install. It says whether a MotherDuck token is set,
+never its value. On Python 3.11+, common DuckDB errors carry a hint with the fix
+and a link to the matching guide.
+
+To give an agent the documentation, paste this into its instructions.
+
+```text
+Use duckdb-sqlalchemy for DuckDB. Before writing code, read
+https://leonardovida.github.io/duckdb-sqlalchemy/llms.txt
+```
+
+The [guide index](https://leonardovida.github.io/duckdb-sqlalchemy/llms.txt) is short and links to each page.
+The [full guide text](https://leonardovida.github.io/duckdb-sqlalchemy/llms-full.txt) combines them in one file. Replace `.html`
+with `.md` in any guide URL to get that page as Markdown.
+
 ## Find the right guide
 
 | Task | Start here |
@@ -133,7 +158,6 @@ Install `"duckdb-sqlalchemy[arrow,pandas]"` for the optional Arrow and pandas in
 | Choose an insert path or benchmark a workload | [Performance and exact values](https://leonardovida.github.io/duckdb-sqlalchemy/performance.html) |
 | Configure a MotherDuck app | [Reader pools and writers](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#choose-a-connection-pattern) · [Dives](https://leonardovida.github.io/duckdb-sqlalchemy/dives.html) |
 | Diagnose an error or upgrade safely | [Troubleshooting](https://leonardovida.github.io/duckdb-sqlalchemy/troubleshooting.html) · [Behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html) |
-| Give a coding agent the project docs | [Guide index](https://leonardovida.github.io/duckdb-sqlalchemy/llms.txt) · [Full guide text](https://leonardovida.github.io/duckdb-sqlalchemy/llms-full.txt) |
 
 ## Compatibility and limits
 
@@ -141,6 +165,7 @@ Install `"duckdb-sqlalchemy[arrow,pandas]"` for the optional Arrow and pandas in
 - **Superset 6** can use SQLAlchemy 1.4.54 on Python 3.11 or 3.12 with [duckdb-sqlalchemy 2.0.1.4 or newer](https://leonardovida.github.io/duckdb-sqlalchemy/superset.html#choose-a-compatible-installation). Use SQLAlchemy 2.x for the full application API.
 - **DuckDB** 1.3 through 2.0.x. DuckDB 2.x requires Python 3.11+. Python 3.15 requires DuckDB 2.x. [MotherDuck has its own client window](https://leonardovida.github.io/duckdb-sqlalchemy/motherduck.html#duckdb-versions). The proxied Quack dialect requires DuckDB 2.0+.
 - DuckDB has **no savepoints or row locks**. `begin_nested()` raises and `with_for_update()` is ignored. Check the [type and SQL reference](https://leonardovida.github.io/duckdb-sqlalchemy/types-and-caveats.html) before porting an application.
+- **Foreign keys** are checked on every statement and have no `ON DELETE` actions. Read [how to delete parents and children](https://leonardovida.github.io/duckdb-sqlalchemy/orm.html#foreign-keys) before porting ORM cascades.
 
 See [tested configurations and integration checks](https://leonardovida.github.io/duckdb-sqlalchemy/adoption.html).
 
@@ -149,13 +174,12 @@ See [tested configurations and integration checks](https://leonardovida.github.i
 From a checkout with [uv](https://docs.astral.sh/uv/) installed, run the following.
 
 ```sh
-python -m pip install -e ".[dev,devtools]"
-pytest
-nox -s ty
-pre-commit run --all-files
+uv sync --extra dev --extra devtools
+uv run python -m pytest -q
+uv run pre-commit run --all-files
 ```
 
-Use `nox -s tests` for the full local compatibility matrix.
+Use `uv run nox -s tests` for the full local compatibility matrix.
 [Contributor guidelines](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/AGENTS.md) ·
 [Report a bug](https://github.com/leonardovida/duckdb-sqlalchemy/issues) ·
 [MIT license](https://github.com/leonardovida/duckdb-sqlalchemy/blob/main/LICENSE.txt)

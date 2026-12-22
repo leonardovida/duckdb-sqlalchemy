@@ -29,6 +29,10 @@ csv = read_csv_auto("data/events.csv", columns=["event_id", "ts"])
 stmt = select(csv.c.event_id, csv.c.ts)
 ```
 
+`columns` tells SQLAlchemy which names exist, so `parquet.c.event_id` works.
+Without it, select everything with
+`select(text("*")).select_from(read_parquet("data/events.parquet"))`.
+
 ## Explicit CSV settings
 
 Use `read_csv` when you need to control parsing options:
@@ -418,7 +422,7 @@ Mutating Flight functions are available as helpers too:
 `md_create_flight`, `md_update_flight`, `md_delete_flight`, `md_run_flight`,
 and `md_cancel_flight_run`. They only execute when the SQLAlchemy statement is
 run. On DuckDB 1.5.6, `md_create_flight` and `md_update_flight` accept
-`instance_type` (for example `instance_type="F8"`) to size the Flight runner.
+`instance_type` (for example `instance_type="F16"`) to size the Flight runner.
 MotherDuck validates the value and your plan. On DuckDB 2.0.1,
 `md_create_flight` and `md_update_flight` also accept a `metadata` map, such as
 `metadata={"chart": "flowchart LR\n  extract --> load"}` for the Flight's
@@ -481,14 +485,14 @@ with engine.connect().execution_options(stream_results=True, duckdb_arraysize=10
 ## Bulk writes
 
 For large `INSERT` executemany workloads, the dialect can register a pandas/Arrow
-object and run `INSERT INTO ... SELECT ...` internally. Batches of 10,000 rows
+object and run `INSERT INTO ... SELECT ...` internally. Batches of 1,000 rows
 or more use it by default. Change the threshold with `duckdb_copy_threshold`,
 or set it to 0 to disable the fast path:
 
 ```python
 rows = [{"event_id": 1, "ts": "2024-01-01"}, {"event_id": 2, "ts": "2024-01-02"}]
 with engine.begin() as conn:
-    conn = conn.execution_options(duckdb_copy_threshold=1000)
+    conn = conn.execution_options(duckdb_copy_threshold=5000)
     conn.execute(events.insert(), rows)
 ```
 

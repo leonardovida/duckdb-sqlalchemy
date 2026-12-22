@@ -10,6 +10,17 @@ Start with the same interpreter, working directory and environment as the
 failing application. Avoid printing connection strings or configuration
 dictionaries that may contain tokens.
 
+```sh
+python -m duckdb_sqlalchemy
+```
+
+This prints the installed versions, checks the `duckdb://` engine and reports a
+conflicting `duckdb-engine` install. Add `--json` for scripts and agents. The
+output never contains a token. The exit code is 1 when it finds a problem.
+
+On Python 3.11 and newer, common errors end with a `Hint:` line in the
+traceback. In code, read it from `exc.orig.__notes__`.
+
 ## SQLAlchemy cannot load the DuckDB plugin
 
 For `NoSuchModuleError: Can't load plugin: sqlalchemy.dialects:duckdb`,
@@ -52,9 +63,10 @@ For remote access, use [MotherDuck](motherduck.html) or a
 
 - **File**. A relative path resolves from the working directory. Opening a
   missing path can create an empty database. Use an absolute path and
-  `connect_args={"read_only": True}` to check an existing file.
+  `?read_only=true` to check an existing file.
 - **Memory**. `:memory:` has a private database per connection. The default pool
-  reuses a connection within a thread. Use a file or a
+  reuses a connection within a thread, so a web server's worker threads each see
+  an empty database. Use a file or a
   [named in-memory database](configuration.html#pool-defaults-and-concurrency)
   to share state within a process.
 - **Transaction**. Use `engine.begin()` or commit explicitly. Closing an
@@ -71,6 +83,39 @@ writer process cannot take over an open local database. Use one writer process
 or open the file read-only in every process for concurrent reads.
 [Pool settings and concurrency](configuration.html#pool-defaults-and-concurrency)
 
+## The file is open with a different configuration
+
+`Can't open a connection to same database file with a different configuration`
+means this process already has the file open with other settings, such as another
+`read_only` value or `threads`. Reuse one engine per file. To change the
+settings, call `engine.dispose()` on the first engine before connecting again.
+
+## A foreign key blocks a delete or update
+
+`Violates foreign key constraint because key ... is still referenced` can appear
+even when the same transaction already deleted the children. `FOREIGN KEY
+constraints cannot use CASCADE` comes from `ondelete=` or `onupdate=`.
+[Foreign keys in the ORM](orm.html#foreign-keys) shows both ways around it.
+
+## Two transactions changed the same rows
+
+`Conflict on update!` means another open transaction changed those rows first.
+Roll back and run the whole transaction again, not only the failed statement.
+`duckdb_retry_on_transient` does not cover this case.
+
+## A table function is used as a scalar function
+
+`select(read_parquet(path))` needs column names. Pass `columns=`, or select
+everything from the function:
+
+```python
+from sqlalchemy import select, text
+from duckdb_sqlalchemy import read_parquet
+
+named = select(read_parquet("orders.parquet", columns=["id"]).c.id)
+everything = select(text("*")).select_from(read_parquet("orders.parquet"))
+```
+
 ## A nested transaction fails
 
 DuckDB does not support savepoints. Replace `begin_nested()` with one outer
@@ -86,5 +131,5 @@ process receives `MOTHERDUCK_TOKEN`. Check access to the named database.
 A token in a URL can leak through logs. See [token configuration](motherduck.html#tokens).
 
 If you still need help, [file an issue](https://github.com/leonardovida/duckdb-sqlalchemy/issues)
-with the versions, operating system and a minimal example using synthetic data.
+with the output of `python -m duckdb_sqlalchemy` and a minimal example using synthetic data.
 Remove credentials and private paths from tracebacks.

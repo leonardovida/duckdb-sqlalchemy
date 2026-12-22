@@ -7,6 +7,7 @@ from typing import Any, Mapping, Optional
 from sqlalchemy import pool
 from sqlalchemy.engine.url import URL as SAURL
 
+from ._supports import DuckDBEngineWarning
 from .motherduck import is_motherduck_database
 
 _POOL_CLASS_OVERRIDES: Mapping[str, type[pool.Pool]] = {
@@ -56,8 +57,6 @@ def _pool_class_from_override(
         return None
     pool_class = _POOL_CLASS_OVERRIDES.get(pool_override)
     if pool_class is None:
-        from . import DuckDBEngineWarning  # avoid import cycle
-
         warnings.warn(
             f"Unknown duckdb_sqlalchemy pool override {pool_override!r}; using the "
             "default pool class. Valid values: "
