@@ -205,11 +205,14 @@ def test_reflected_sql_with_colons_survives_a_round_trip(
         table.drop(connection)
         table.create(connection)
         assert _table_sql(connection, "t") == before
+        default = sa.inspect(connection).get_columns("t")[0]["default"]
+        assert default == "'{\"a\":1}'"
+        if sa.__version__.startswith("1."):
+            return  # expression indexes need SQLAlchemy 2
         expression = connection.exec_driver_sql(
             "SELECT expressions FROM duckdb_indexes()"
         ).scalar()
         assert ":ix" in expression
-        assert sa.inspect(connection).get_columns("t")[0]["default"] == "'{\"a\":1}'"
 
 
 def test_reflecting_keeps_sql_written_in_the_table(make_engine: EngineFactory) -> None:

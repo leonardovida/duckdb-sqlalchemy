@@ -93,6 +93,14 @@ class DuckDBInspector(PGInspector):
             if id(element) not in written:
                 element.text = _escape_text_binds(element.text)
                 element._bindparams = {}
+        if not SQLALCHEMY_2:
+            # 1.4 reflects expression indexes without their expressions.
+            for index in [i for i in table.indexes if not i.expressions]:
+                util.warn(
+                    f"Skipped reflection of expression-based index {index.name}, "
+                    "which SQLAlchemy 1.4 does not support"
+                )
+                table.indexes.discard(index)
 
     def get_triggers(
         self, table_name: str, schema: Optional[str] = None
