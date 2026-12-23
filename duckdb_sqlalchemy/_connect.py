@@ -7,7 +7,7 @@ from sqlalchemy import util
 from sqlalchemy.exc import ArgumentError
 
 from ._pool import _looks_like_motherduck
-from .config import get_core_config, get_native_config
+from .config import get_core_config, get_native_config, needs_set
 from .motherduck import (
     DIALECT_QUERY_KEYS,
     _normalize_config_aliases,
@@ -88,7 +88,11 @@ def _prepare_connection_params(
             config.setdefault("motherduck_token", config.pop("token"))
         config.pop("dbinstance_inactivity_ttl", None)
         core_keys = get_native_config()
-    ext = {k: config.pop(k) for k in list(config) if k not in core_keys}
+    ext = {k: config.pop(k) for k in list(config) if needs_set(k, core_keys)}
+    if ext:
+        # connect() would lock the configuration before these are applied.
+        for key in [k for k in config if k.lower() == "lock_configuration"]:
+            ext[key] = config.pop(key)
     return ext, application_name
 
 

@@ -425,8 +425,13 @@ def table_function(
         # read_json, ...); its keys also name the SQLAlchemy output columns.
         args = (*args, _named_parameter("columns", dict(columns)))
         columns = tuple(columns)
-    named_args = tuple(_named_parameter(key, value) for key, value in kwargs.items())
-    fn = getattr(func, function_name)(*args, *named_args)
+    named_args = tuple(
+        _named_parameter(key, _path_to_str(value)) for key, value in kwargs.items()
+    )
+    function: Any = func
+    for part in function_name.split("."):
+        function = getattr(function, part)
+    fn = function(*map(_path_to_str, args), *named_args)
     if columns:
         if hasattr(fn, "table_valued"):
             return fn.table_valued(*columns)
@@ -439,8 +444,12 @@ def table_function(
 _PathArg = Union[str, os.PathLike[str], Iterable[Union[str, os.PathLike[str]]]]
 
 
-def _coerce_path(path: Any) -> Any:
+def _path_to_str(value: Any) -> Any:
     # DuckDB cannot bind os.PathLike values, so pass them as plain strings.
+    return os.fspath(value) if isinstance(value, os.PathLike) else value
+
+
+def _coerce_path(path: Any) -> Any:
     if isinstance(path, os.PathLike):
         return os.fspath(path)
     if isinstance(path, Iterable) and not isinstance(path, (str, bytes)):

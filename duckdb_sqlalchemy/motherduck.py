@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import warnings
 from itertools import cycle
 from typing import (
@@ -630,8 +631,11 @@ def create_motherduck_engine(
     if pool_recycle is not None:
         engine_kwargs["pool_recycle"] = pool_recycle
 
-    if performance:
-        engine_kwargs.setdefault("poolclass", QueuePool)
+    # A Pool instance brings its own settings, and create_engine rejects others.
+    if performance and "pool" not in engine_kwargs:
+        # pool="null" in the URL chooses the class.
+        if "pool" not in path_params:
+            engine_kwargs.setdefault("poolclass", QueuePool)
         engine_kwargs.setdefault("pool_pre_ping", True)
         engine_kwargs.setdefault("pool_recycle", 23 * 3600)
     _default_to_queue_pool(engine_kwargs)
@@ -649,8 +653,9 @@ def _private_query(url: SAURL) -> Dict[str, Any]:
 
 def _normalize_path_item(path: Union[str, "os.PathLike[str]", SAURL]) -> SAURL:
     if isinstance(path, os.PathLike):
-        path = database_from_path(path)
-    if isinstance(path, str) and path.startswith("duckdb://"):
+        # A path has no query string, so "?" belongs to the file name.
+        return SAURL.create("duckdb", database=database_from_path(path))
+    if isinstance(path, str) and re.match(r"duckdb(?:\+\w+)?://", path):
         path = sa_make_url(path)
     if isinstance(path, SAURL):
         # Move a query string embedded in the database into the URL query,
@@ -661,20 +666,27 @@ def _normalize_path_item(path: Union[str, "os.PathLike[str]", SAURL]) -> SAURL:
             return path
         return path.set(
             database=database,
-            query={**_parse_path_query(query_string), **dict(path.query)},
+            query={**_parse_path_query(database, query_string), **dict(path.query)},
         )
     database, separator, query_string = path.partition("?")
     if not separator:
         return SAURL.create("duckdb", database=path)
     return SAURL.create(
-        "duckdb", database=database, query=_parse_path_query(query_string)
+        "duckdb", database=database, query=_parse_path_query(database, query_string)
     )
 
 
-def _parse_path_query(query_string: str) -> Dict[str, Any]:
+def _parse_path_query(database: str, query_string: str) -> Dict[str, Any]:
+    if database.startswith(MOTHERDUCK_DATABASE_PREFIXES):
+        # MotherDuck reads its database string literally, "%" and "+" included.
+        grouped: Dict[str, List[str]] = {}
+        for key, value in _parse_database_query(query_string):
+            grouped.setdefault(key, []).append(value)
+    else:
+        grouped = parse_qs(query_string, keep_blank_values=True)
     return {
         key: values[0] if len(values) == 1 else tuple(values)
-        for key, values in parse_qs(query_string, keep_blank_values=True).items()
+        for key, values in grouped.items()
     }
 
 
@@ -719,6 +731,8 @@ def create_engine_from_paths(
 
         engine = create_engine_from_paths(["md:db_a", "md:db_b"], pool_size=4)
     """
+    if isinstance(paths, (str, os.PathLike)):
+        raise TypeError("paths must be a list of databases, not a single path")
     if not paths:
         raise ValueError("paths must not be empty")
 

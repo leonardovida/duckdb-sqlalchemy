@@ -8,6 +8,27 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+### Features
+
+- `engine.dialect.dbapi` exposes the PEP 249 exception classes, such as `OperationalError` and `IntegrityError`, which some tools read from the driver module. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- `between(..., symmetric=True)` works. DuckDB has no `BETWEEN SYMMETRIC`, so both orders of the bounds are compared. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- `table_function()` accepts `pathlib.Path` arguments and schema-qualified function names. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+
+### Bug Fixes
+
+- Values inlined with `literal_binds`, in `CREATE VIEW` or in `CREATE TABLE AS` keep their type. Dates, times, timestamps and UUIDs were rendered as text, and `timedelta`, `nan`, `inf` and most binary values failed. Binary values with a backslash could change silently. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- Settings such as `search_path`, `schema` and `allowed_directories` work in the URL and in `connect_args`. They previously failed with an error about global options or a database that is not started. Setting names are matched without regard to case. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- `register_filesystems` works with more than one pooled connection to the same database. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- `preload_extensions` installs a missing extension, as DuckDB does when it loads one automatically, and honors `extension_directory` on DuckDB 2.0. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- `lock_configuration` can be combined with settings that are applied after connecting. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- `create_engine_from_paths()` keeps `%` and `+` in MotherDuck strings, keeps `?` in `pathlib.Path` names, accepts `duckdb+duckdb_sqlalchemy://` URLs and rejects a single string instead of opening one database per character. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- `URL(session_context={...})` writes JSON, and `create_motherduck_engine(performance=True)` keeps an explicit `pool`. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- Conflicts between transactions that create, alter or drop the same table carry a matching hint. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+
+### Documentation
+
+- The guides cover Windows paths and explain why a plain `duckdb.connect()` conflicts with an engine on the same file. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+
 ## [2.0.1.8](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.7...v2.0.1.8) (2026-12-22)
 
 ### Highlights

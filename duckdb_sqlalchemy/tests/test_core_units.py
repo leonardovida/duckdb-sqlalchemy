@@ -136,7 +136,7 @@ def test_connect_keeps_token_in_config_and_moves_transport_options(monkeypatch) 
 
     monkeypatch.setattr(duckdb_sqlalchemy.duckdb, "connect", fake_connect)
     monkeypatch.setattr(
-        duckdb_sqlalchemy, "get_core_config", lambda: {"threads", "token"}
+        duckdb_sqlalchemy._connect, "get_core_config", lambda: {"threads", "token"}
     )
 
     dialect = Dialect()
@@ -188,7 +188,9 @@ def test_connect_moves_application_name_to_user_agent(monkeypatch) -> None:
 
     monkeypatch.setattr(duckdb_sqlalchemy.duckdb, "connect", fake_connect)
     monkeypatch.setattr(
-        duckdb_sqlalchemy, "get_core_config", lambda: {"custom_user_agent", "threads"}
+        duckdb_sqlalchemy._connect,
+        "get_core_config",
+        lambda: {"custom_user_agent", "threads"},
     )
 
     dialect = Dialect()

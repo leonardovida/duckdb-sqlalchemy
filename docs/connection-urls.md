@@ -38,6 +38,14 @@ Use absolute paths when you need a specific location:
 duckdb:////absolute/path/to/analytics.db
 ```
 
+On Windows, write the drive after three slashes and use forward slashes:
+
+```
+duckdb:///C:/data/analytics.db
+```
+
+`URL(database=Path(...))` builds either form from a `pathlib.Path`.
+
 ## Config in the query string
 
 DuckDB settings from `duckdb_settings()` can be passed as URL query params:
@@ -45,6 +53,9 @@ DuckDB settings from `duckdb_settings()` can be passed as URL query params:
 ```
 duckdb:///analytics.db?threads=4&memory_limit=1GB
 ```
+
+Settings that belong to one connection, such as `search_path`, are applied to
+each new connection.
 
 The `URL` helper will coerce booleans and sequences for you:
 

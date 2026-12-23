@@ -44,7 +44,8 @@ _HINTS = tuple(
             r"same database file with a different configuration",
             "This process already has the file open with other settings. Reuse "
             "that engine, give both engines the same config and read_only "
-            "value, or call engine.dispose() on the first one.",
+            "value, or call engine.dispose() on the first one. A plain "
+            "duckdb.connect() conflicts too. Use engine.raw_connection().",
             "troubleshooting.html#the-file-is-open-with-a-different-configuration",
         ),
         (
@@ -52,6 +53,13 @@ _HINTS = tuple(
             "Another process has the file open. Close it there, or open the "
             "file with ?read_only=true in every process.",
             "troubleshooting.html#another-process-holds-a-file-lock",
+        ),
+        (
+            r"catalog write-write conflict|has been (?:altered|dropped) by a different",
+            "Another transaction created, altered or dropped the same table, view "
+            "or schema. Roll back and run the whole transaction again, and avoid "
+            "changing one object from several transactions at once.",
+            "troubleshooting.html#two-transactions-changed-the-same-rows",
         ),
         (
             r"conflict on (?:update|tuple deletion)|write-write conflict",
