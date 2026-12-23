@@ -28,6 +28,7 @@ from sqlalchemy import (
     inspect,
     text,
 )
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Engine
 
 from ...datatypes import (
@@ -545,3 +546,30 @@ def test_drop_column_drops_expression_indexes_that_use_it(
     assert [i["name"] for i in inspector.get_indexes("users")] == ["ix_users_name"]
     with engine.connect() as conn:
         assert conn.execute(text("SELECT * FROM users")).all() == [(1, "a")]
+
+
+def test_generated_array_columns_run(
+    tmp_path: Path, db_path: Path, make_engine: EngineFactory
+) -> None:
+    # The revision file must import what it uses and keep every label.
+    labels = ["a|b", "a+b", "a[]", "a\\d", "it's (x)", "sa.Integer()"]
+    metadata = MetaData()
+    for name, array in (("generic", ARRAY), ("native", postgresql.ARRAY)):
+        columns = [
+            Column(f"c{i}", array(Enum(label, "b", name=f"kind{i}")))
+            for i, label in enumerate(labels)
+        ]
+        Table(name, metadata, *columns, Column("s", array(String)))
+    config = _config(tmp_path, db_path, 1)
+    config.attributes["metadata"] = metadata
+    command.init(config, str(tmp_path / "migrations"))
+    (tmp_path / "migrations" / "env.py").write_text(ENV_PY)
+    command.revision(config, "arrays", autogenerate=True, rev_id="v1")
+    command.upgrade(config, "head")
+
+    inspector = inspect(make_engine(db_path))
+    for name in ("generic", "native"):
+        types = {c["name"]: c["type"] for c in inspector.get_columns(name)}
+        for i, label in enumerate(labels):
+            assert types[f"c{i}"].item_type.enums == [label, "b"]
+        assert isinstance(types["s"].item_type, String)

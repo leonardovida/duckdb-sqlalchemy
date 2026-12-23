@@ -16,6 +16,7 @@ preserved from the upstream project for historical context.
 
 ### Bug Fixes
 
+- Table reflection works on SQLAlchemy 2.0.29 to 2.0.44. `Inspector.get_columns()`, `autoload_with` and `MetaData.reflect()` raised `TypeError` about an unexpected `collation` argument. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
 - NumPy scalars such as `np.int64(1)` and `np.float32(1.5)` work as parameters, also inside lists and dictionaries. They raised an error in statements with fewer than 1,000 rows. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
 - INSERT statements with 1,000 rows or more no longer store unsupported objects as text, such as `Color.red` for an `enum.Enum` member, or a NumPy number in a list as `np.float32(1.1)`. The former raise the same error as smaller batches. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
 - INSERT statements with 1,000 rows or more that mix NumPy datetimes with `np.bool_` values no longer end the process with a segmentation fault in `pyarrow`. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)

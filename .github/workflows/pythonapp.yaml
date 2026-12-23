@@ -114,6 +114,10 @@ jobs:
           - python: "3.13"
             sqlalchemy: "SQLAlchemy<2.1"
             duckdb: "duckdb>=2,<3"
+          # Private PostgreSQL reflection hooks changed between 2.0.0 and 2.0.45.
+          - python: "3.13"
+            sqlalchemy: "SQLAlchemy==2.0.44"
+            duckdb: "duckdb>=2,<3"
           # the SQLAlchemy floor for Python 3.14 in pyproject.toml
           - python: "3.14"
             sqlalchemy: "SQLAlchemy==2.0.45"

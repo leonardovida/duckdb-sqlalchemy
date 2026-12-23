@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from inspect import signature
 from types import SimpleNamespace
 from typing import (
     TYPE_CHECKING,
@@ -59,6 +60,10 @@ if TYPE_CHECKING:
 
 _NAMED_TYPE_LOADER_ARGUMENT = SQLALCHEMY_VERSION >= Version("2.1.0b1")
 _EMPTY_NAMED_TYPE_LOADER = SimpleNamespace(enums={}, domains={})
+_REFLECT_TYPE_TAKES_COLLATION = (
+    hasattr(PGDialect, "_reflect_type")
+    and "collation" in signature(PGDialect._reflect_type).parameters
+)
 
 
 class DuckDBInspector(PGInspector):
@@ -1064,19 +1069,17 @@ class ReflectionDialect(PGDialect_psycopg2):
     ) -> Any:
         reflect_type = getattr(super(), "_reflect_type", None)
         if reflect_type is not None:
+            # SQLAlchemy added the required collation argument during 2.0.
+            options = {"collation": None} if _REFLECT_TYPE_TAKES_COLLATION else {}
             if _NAMED_TYPE_LOADER_ARGUMENT:
                 return reflect_type(
                     format_type,
                     _EMPTY_NAMED_TYPE_LOADER,
                     type_description=type_description,
-                    collation=None,
+                    **options,
                 )
             return reflect_type(
-                format_type,
-                {},
-                {},
-                type_description=type_description,
-                collation=None,
+                format_type, {}, {}, type_description=type_description, **options
             )
 
         if format_type is None:

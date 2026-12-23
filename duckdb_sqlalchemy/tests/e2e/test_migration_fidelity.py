@@ -1,6 +1,5 @@
 """Migrations and reflection keep what a table had, checked in the stored schema."""
 
-import textwrap
 from pathlib import Path
 from typing import Any, List
 
@@ -21,7 +20,6 @@ from sqlalchemy import (
     Text,
     text,
 )
-from sqlalchemy.dialects import postgresql
 
 from duckdb_sqlalchemy.datatypes import Geometry, TimestampMs, TimestampS
 
@@ -29,11 +27,7 @@ from .conftest import EngineFactory
 
 pytest.importorskip("alembic")
 
-from alembic.autogenerate import (  # noqa: E402
-    compare_metadata,
-    produce_migrations,
-    render_python_code,
-)
+from alembic.autogenerate import compare_metadata  # noqa: E402
 from alembic.migration import MigrationContext  # noqa: E402
 from alembic.operations import Operations  # noqa: E402
 from alembic.util import CommandError  # noqa: E402
@@ -370,27 +364,6 @@ def test_domains_are_empty(make_engine: EngineFactory) -> None:
     with engine.connect() as connection:
         assert sa.inspect(connection).get_domains() == []
         assert connection.scalar(text("SELECT 1")) == 1
-
-
-@pytest.mark.parametrize("label", ["a|b", "a+b", "a[]", "a\\d", "it's (x)"])
-@pytest.mark.parametrize("array", [ARRAY, postgresql.ARRAY], ids=["sa", "pg"])
-def test_generated_array_columns_run(
-    make_engine: EngineFactory, label: str, array: Any
-) -> None:
-    metadata = MetaData()
-    kind = array(sa.Enum(label, "b", name="kind"), dimensions=1)
-    Table("t", metadata, Column("a", kind), Column("s", array(String(5))))
-    with make_engine("duckdb://").connect() as connection:
-        context = MigrationContext.configure(connection)
-        script = produce_migrations(context, metadata)
-        code = render_python_code(script.upgrade_ops, migration_context=context)
-        names = {"sa": sa, "op": Operations(context), "postgresql": postgresql}
-        exec(textwrap.dedent("    " + code), names)
-        columns = {
-            c["name"]: c["type"] for c in sa.inspect(connection).get_columns("t")
-        }
-        assert columns["a"].item_type.enums == [label, "b"]
-        assert isinstance(columns["s"].item_type, String)
 
 
 @pytest.mark.parametrize("schema", ["information_schema", "system.information_schema"])
