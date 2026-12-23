@@ -26,6 +26,7 @@ SQLAlchemy dialects.
 | `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UTinyInteger`, `USmallInteger`, `UInteger`, `UBigInteger` | UTINYINT, USMALLINT, UINTEGER, UBIGINT | Unsigned integers |
 | `TinyInteger` | TINYINT | Signed 1-byte integer |
 | `HugeInteger`, `UHugeInteger`, `VarInt` | HUGEINT, UHUGEINT, BIGNUM / VARINT | 128-bit and variable-length integers |
+| `TimestampS`, `TimestampMs` | TIMESTAMP_S, TIMESTAMP_MS | Timestamps cut to seconds or milliseconds |
 | `TimestampNs`, `TimeNs` | TIMESTAMP_NS, TIME_NS | Nanosecond-precision timestamps and times |
 | `TimestampTzNs` | TIMESTAMPTZ_NS | Nanosecond-precision timestamps with time zone (DuckDB 2.0+) |
 | `Struct` | STRUCT | Nested fields via dict of SQLAlchemy types |
@@ -33,7 +34,7 @@ SQLAlchemy dialects.
 | `Union` | UNION | Union types via dict of SQLAlchemy types |
 | `FixedArray` | `TYPE[N]` | Fixed-size array (`FixedArray(item_type, size)`) |
 | `Variant` | VARIANT | Semi-structured variant values (DuckDB 1.5+) |
-| `Geometry` | GEOMETRY | Spatial geometry values |
+| `Geometry` | GEOMETRY | Spatial geometry values, with an optional `crs` such as `Geometry("OGC:CRS84")` |
 
 `Struct` fields and `Map` keys and values run their declared SQLAlchemy Python
 bind and result processors, recursively through nested containers. This includes

@@ -4,6 +4,7 @@ DuckDB has no SERIAL type, so an autoincrement integer primary key is backed by
 a sequence created before its table and dropped after it.
 """
 
+import re
 from functools import lru_cache
 from threading import Lock
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Tuple
@@ -23,6 +24,26 @@ from sqlalchemy.sql.compiler import IdentifierPreparer
 
 if TYPE_CHECKING:
     from ._dialect import Dialect
+
+
+# What text() reads as a bound parameter (:name), and the backslashes it removes.
+_TEXT_BIND_RE = re.compile(
+    r"(?<![:\w$\\]):(?=[\w$]+(?![:\w$]))|\\(?=:[\w$]*(?![:\w$]))"
+)
+_TEXT_ESCAPE_RE = re.compile(r"\\(:[\w$]*)(?![:\w$])")
+
+
+def _escape_text_binds(sql: str) -> str:
+    """Escape SQL from the catalog for ``text()``.
+
+    ``text()`` takes ``:a`` in ``'{"k":a}'`` or ``'^(?:a)$'`` for a parameter and
+    renders NULL in its place when the statement is DDL.
+    """
+    return _TEXT_BIND_RE.sub(lambda match: "\\" + match.group(), sql)
+
+
+def _unescape_text_binds(sql: str) -> str:
+    return _TEXT_ESCAPE_RE.sub(lambda match: match.group(1), sql)
 
 
 _RESERVED_WORDS_LOCK = Lock()
@@ -195,7 +216,7 @@ def _uses_reflected_implicit_sequence(
     name = _implicit_sequence_ddl_name(preparer, column, schema_translate_map).replace(
         "'", "''"
     )
-    return default.strip() == f"nextval('{name}')"
+    return _unescape_text_binds(default.strip()) == f"nextval('{name}')"
 
 
 def _execute_implicit_sequence_ddl(

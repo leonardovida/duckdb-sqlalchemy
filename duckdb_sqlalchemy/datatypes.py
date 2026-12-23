@@ -571,6 +571,18 @@ class DuckDBArray(PGARRAY):
         return lambda value: processor(_ndarray_to_list(value))
 
 
+class TimestampS(sqltypes.TIMESTAMP):
+    """DuckDB TIMESTAMP_S, which cuts values to whole seconds."""
+
+    cache_ok = True
+
+
+class TimestampMs(sqltypes.TIMESTAMP):
+    """DuckDB TIMESTAMP_MS, which cuts values to milliseconds."""
+
+    cache_ok = True
+
+
 class TimestampNs(sqltypes.TIMESTAMP):
     """DuckDB TIMESTAMP_NS. Python datetimes hold microseconds at most."""
 
@@ -601,10 +613,16 @@ class Variant(TypeEngine):
 
 
 class Geometry(TypeEngine):
-    """Represents the DuckDB GEOMETRY type."""
+    """Represents the DuckDB GEOMETRY type.
+
+    ``crs`` is the coordinate reference system, for example ``"OGC:CRS84"``.
+    """
 
     __visit_name__ = "geometry"
     cache_ok = True
+
+    def __init__(self, crs: Optional[str] = None) -> None:
+        self.crs = crs
 
 
 ISCHEMA_NAMES: Dict[str, Any] = {
@@ -628,8 +646,8 @@ ISCHEMA_NAMES: Dict[str, Any] = {
     "usmallint": USmallInteger,
     "uinteger": UInteger,
     "ubigint": UBigInteger,
-    "timestamp_s": sqltypes.TIMESTAMP,
-    "timestamp_ms": sqltypes.TIMESTAMP,
+    "timestamp_s": TimestampS,
+    "timestamp_ms": TimestampMs,
     "timestamp_ns": TimestampNs,
     "timestamptz_ns": TimestampTzNs,
     "time_ns": TimeNs,
@@ -666,6 +684,18 @@ def visit_union(
     return "UNION" + struct_or_union(instance, compiler, **kw)
 
 
+@compiles(TimestampS, "duckdb")  # type: ignore[misc]
+def visit_timestamp_s(instance: TimestampS, compiler: PGTypeCompiler, **kw: Any) -> str:
+    return "TIMESTAMP_S"
+
+
+@compiles(TimestampMs, "duckdb")  # type: ignore[misc]
+def visit_timestamp_ms(
+    instance: TimestampMs, compiler: PGTypeCompiler, **kw: Any
+) -> str:
+    return "TIMESTAMP_MS"
+
+
 @compiles(TimestampNs, "duckdb")  # type: ignore[misc]
 def visit_timestamp_ns(
     instance: TimestampNs, compiler: PGTypeCompiler, **kw: Any
@@ -700,7 +730,11 @@ def visit_geometry(
     compiler: PGTypeCompiler,
     **kw: Any,
 ) -> str:
-    return "GEOMETRY"
+    if instance.crs is None:
+        return "GEOMETRY"
+    render = sqltypes.String().literal_processor(compiler.dialect)
+    assert render is not None
+    return f"GEOMETRY({render(instance.crs)})"
 
 
 def struct_or_union(
