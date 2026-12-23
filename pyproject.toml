@@ -1,6 +1,6 @@
 [project]
 name = "duckdb-sqlalchemy"
-version = "2.0.1.8"
+version = "2.0.1.9"
 description = "SQLAlchemy dialect for DuckDB and MotherDuck with Core, ORM, Alembic, Parquet and Arrow support"
 authors = [
     {name = "Leonardo Vida", email = "lleonardovida@gmail.com"},
