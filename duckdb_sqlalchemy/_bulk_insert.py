@@ -11,6 +11,10 @@ from typing import Any, Collection, Iterable, Optional, Sequence, cast
 
 from ._row_shape import infer_mapping_column_keys, rows_use_mapping_shape
 
+# Where a column type declares STRUCT fields: None for a LIST item, else the
+# lower-case field name. () is the column itself.
+StructPaths = Collection[tuple[Optional[str], ...]]
+
 
 def infer_bulk_insert_column_keys(rows: Sequence[Any]) -> Optional[list[str]]:
     return infer_mapping_column_keys(rows)
@@ -82,6 +86,54 @@ def _has_unsafe_nested_numeric_coercion(values: Iterable[Any]) -> bool:
     return any(visit(value, ()) for value in values)
 
 
+def _is_temporal(value: Any) -> bool:
+    return (
+        isinstance(value, (datetime.date, datetime.time, datetime.timedelta))
+        or getattr(getattr(value, "dtype", None), "kind", None) == "M"
+    )
+
+
+def _declared(path: tuple[Any, ...], struct_paths: StructPaths) -> bool:
+    return (
+        tuple(key.lower() if isinstance(key, str) else key for key in path)
+        in struct_paths
+    )
+
+
+def _pandas_changes_nested_values(
+    values: Iterable[Any], struct_paths: StructPaths
+) -> bool:
+    """Whether DuckDB's pandas scan would refuse or change nested ``values``.
+
+    It takes the type of a STRUCT from the keys of one row, stores a mapping
+    without declared fields as lists of keys and values, and cannot combine
+    kinds of values in one field.
+    """
+    kinds: dict[tuple[Any, ...], type] = {}
+    struct_keys: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+
+    def visit(value: Any, path: tuple[Any, ...]) -> bool:
+        if value is None:
+            return False
+        if isinstance(value, Mapping):
+            keys = tuple(value)
+            if struct_keys.setdefault(path, keys) != keys:
+                return True
+            if not _declared(path, struct_paths):
+                return True
+            return any(visit(item, (*path, key)) for key, item in value.items())
+        if isinstance(value, (list, tuple)):
+            return any(visit(item, (*path, None)) for item in value)
+        if not path or getattr(value, "ndim", 0) > 0:
+            return False
+        kind = type(value)
+        if kind is int:
+            kind = float
+        return kinds.setdefault(path, kind) is not kind
+
+    return any(visit(value, ()) for value in values)
+
+
 # Arrow and pandas cannot carry these exactly: DECIMAL is at most 38 digits
 # and integers beyond HUGEINT become BIGINT.
 _MAX_DECIMAL_DIGITS = 38
@@ -102,6 +154,7 @@ def _column_changes_values_on_register(
     values: Sequence[Any],
     numeric_columns: Optional[Collection[str]],
     numeric_leaf_columns: Collection[str] = (),
+    struct_paths: Optional[StructPaths] = None,
 ) -> bool:
     """Whether registering one column's ``values`` would store different values."""
     aware: dict[tuple[Any, ...], bool] = {}
@@ -118,6 +171,15 @@ def _column_changes_values_on_register(
     # type per field, so an int or bool next to a float in a text field is
     # stored as "1.0", as at the top level.
     number_kinds: dict[tuple[Any, ...], set[str]] = {}
+    # Arrow counts a number in a field of dates or times from 1970.
+    temporal: dict[tuple[Any, ...], bool] = {}
+    # Arrow merges the keys of all mappings in a field into one STRUCT type,
+    # which adds NULL members and reorders keys. Declared fields do the same.
+    undeclared_keys: dict[tuple[Any, ...], Optional[tuple[Any, ...]]] = {}
+    # The last type seen per field. Another value of a type in _UNIFORM_KINDS
+    # cannot change the answer.
+    last_kinds: dict[tuple[Any, ...], type] = {}
+    last_decimals: dict[tuple[Any, ...], Decimal] = {}
 
     def mixes_numbers(path: tuple[Any, ...], kind: str) -> bool:
         kinds = number_kinds.setdefault(path, set())
@@ -127,11 +189,24 @@ def _column_changes_values_on_register(
     def visit(value: Any, path: tuple[Any, ...], preserve_decimal_text: bool) -> bool:
         if value is None:
             return False
+        value_kind = type(value)
+        if value_kind in _UNIFORM_KINDS:
+            if last_kinds.get(path) is value_kind:
+                return False
+            last_kinds[path] = value_kind
         if isinstance(value, (str, bytes, bytearray, memoryview)):
             is_binary = not isinstance(value, str)
             return binary.setdefault(path, is_binary) != is_binary
+        if len(path) > 1 and (
+            isinstance(value, (Real, Decimal)) or _is_temporal(value)
+        ):
+            is_temporal = _is_temporal(value)
+            if temporal.setdefault(path, is_temporal) is not is_temporal:
+                return True
         nested_text = check_nested_numbers and len(path) > 1
-        if isinstance(value, bool) or _is_integer(value):
+        if isinstance(value, bool):
+            return nested_text and mixes_numbers(path, "bool")
+        if _is_integer(value):
             return nested_text and mixes_numbers(path, "int")
         if isinstance(value, Real):
             return nested_text and mixes_numbers(path, "float")
@@ -152,15 +227,30 @@ def _column_changes_values_on_register(
             # values (1.2 becomes "1.200", or an integer 1 becomes "1.00").
             if preserve_decimal_text:
                 return True
+            integer_digits, scale = decimals.get(path, (0, 0))
+            last = last_decimals.get(path)
+            if last is not None and value.same_quantum(last):
+                # The same exponent, so only the integer digits can grow.
+                integer_digits = max(integer_digits, value.adjusted() + 1)
+                decimals[path] = (integer_digits, scale)
+                return integer_digits + scale > _MAX_DECIMAL_DIGITS
             shape = _decimal_shape(value)
             if shape is None:
                 return True
-            integer_digits, scale = decimals.get(path, (0, 0))
+            last_decimals[path] = value
             integer_digits = max(integer_digits, shape[0])
             scale = max(scale, shape[1])
             decimals[path] = (integer_digits, scale)
             return integer_digits + scale > _MAX_DECIMAL_DIGITS
         if isinstance(value, Mapping):
+            if struct_paths is not None:
+                if path not in undeclared_keys:
+                    undeclared_keys[path] = (
+                        None if _declared(path[1:], struct_paths) else tuple(value)
+                    )
+                expected = undeclared_keys[path]
+                if expected is not None and expected != tuple(value):
+                    return True
             keys = struct_keys.setdefault(path, {})
             for key, item in value.items():
                 if isinstance(key, str):
@@ -176,17 +266,23 @@ def _column_changes_values_on_register(
             if dtype.kind != "O":
                 if check_nested_numbers and dtype.kind in "biuf" and value.size:
                     leaf = (*path, *(None,) * value.ndim)
-                    return mixes_numbers(leaf, "float" if dtype.kind == "f" else "int")
+                    kind = {"b": "bool", "f": "float"}.get(dtype.kind, "int")
+                    return mixes_numbers(leaf, kind)
                 return False
         elif dtype is not None:
             return dtype.kind == "m"
         if isinstance(value, (list, tuple)) or getattr(value, "ndim", 0) > 0:
-            return any(
-                visit(item, (*path, None), preserve_decimal_text) for item in value
-            )
+            item_path = (*path, None)
+            by_kind = {type(item): item for item in value}
+            items = by_kind.values() if by_kind.keys() <= _UNIFORM_KINDS else value
+            return any(visit(item, item_path, preserve_decimal_text) for item in items)
         return False
 
     kinds = set(map(type, values))
+    if any(map(_is_temporal_kind, kinds)) and any(
+        issubclass(kind, (Real, Decimal)) for kind in kinds
+    ):
+        return True
     # A column of ints and floats infers as DOUBLE, so a text column
     # would store "1.0" where the ordinary path stores "1". Arrow also
     # turns a bool next to a float into 1.0, where the ordinary path
@@ -217,6 +313,7 @@ def _changes_values_on_register(
     column_names: Sequence[str],
     numeric_columns: Optional[Collection[str]],
     numeric_leaf_columns: Collection[str] = (),
+    struct_paths: Optional[Mapping[str, StructPaths]] = None,
 ) -> bool:
     """Whether registering ``rows`` would store different values.
 
@@ -224,8 +321,9 @@ def _changes_values_on_register(
     Arrow table or DataFrame infers one type per column (or nested field),
     which drops TIME offsets, turns intervals into microseconds, shifts naive
     datetimes mixed with aware ones, merges STRUCT keys that differ only in
-    case, renders integers mixed with floats as floats and truncates
-    datetimes mixed with dates to midnight.
+    case, renders integers mixed with floats as floats, truncates datetimes
+    mixed with dates to midnight and reads numbers mixed with either as an
+    offset from 1970.
     """
     mapping_rows = rows_use_mapping_shape(rows)
     for index, name in enumerate(column_names):
@@ -234,14 +332,27 @@ def _changes_values_on_register(
         else:
             values = [row[index] for row in rows]
         if _column_changes_values_on_register(
-            index, name, values, numeric_columns, numeric_leaf_columns
+            index,
+            name,
+            values,
+            numeric_columns,
+            numeric_leaf_columns,
+            None if struct_paths is None else struct_paths.get(name, ()),
         ):
             return True
     return False
 
 
 _PLAIN_KINDS = frozenset({type(None), str, bool, bytes, float, int, datetime.date})
+_UNIFORM_KINDS = _PLAIN_KINDS
 _NAIVE_OR_AWARE_KINDS = frozenset({type(None), datetime.datetime})
+
+
+def _is_temporal_kind(kind: type) -> bool:
+    return (
+        issubclass(kind, (datetime.date, datetime.time, datetime.timedelta))
+        or kind.__name__ == "datetime64"
+    )
 
 
 def _is_integer_kind(kind: type) -> bool:
@@ -402,6 +513,7 @@ def build_bulk_insert_data(
     column_names: Sequence[str],
     numeric_columns: Optional[Collection[str]] = None,
     numeric_leaf_columns: Collection[str] = (),
+    struct_paths: Optional[Mapping[str, StructPaths]] = None,
 ) -> Any:
     """Arrow table or DataFrame for ``rows``, or None to use the ordinary path.
 
@@ -409,6 +521,8 @@ def build_bulk_insert_data(
     is given, other columns decline values that mix integers and floats, also
     inside LIST items and STRUCT fields, except the LIST, ARRAY and STRUCT
     columns named in ``numeric_leaf_columns``, whose members are all numeric.
+    ``struct_paths`` gives the declared STRUCT fields of each column. When it is
+    given, mappings outside them decline unless all rows have the same keys.
     """
     try:
         import pyarrow as pa  # type: ignore[import-not-found]
@@ -417,14 +531,14 @@ def build_bulk_insert_data(
 
     if pa is None or not column_names:
         if _changes_values_on_register(
-            rows, column_names, numeric_columns, numeric_leaf_columns
+            rows, column_names, numeric_columns, numeric_leaf_columns, struct_paths
         ):
             return None
         if pa is not None:
             data = build_bulk_insert_arrow_table(rows, column_names)
             if data is not None:
                 return data
-        return build_bulk_insert_dataframe(rows, column_names)
+        return _checked_dataframe(rows, column_names, struct_paths)
 
     mapping_rows = rows_use_mapping_shape(rows)
     arrays: list[Any] = []
@@ -437,7 +551,12 @@ def build_bulk_insert_data(
         else:
             values = [row[index] for row in rows]
         if _column_changes_values_on_register(
-            index, name, values, numeric_columns, numeric_leaf_columns
+            index,
+            name,
+            values,
+            numeric_columns,
+            numeric_leaf_columns,
+            None if struct_paths is None else struct_paths.get(name, ()),
         ):
             return None
         if not arrow_ok:
@@ -475,6 +594,20 @@ def build_bulk_insert_data(
             pass
     # Arrow keeps nullable integer columns as int64; pandas is the fallback for
     # values Arrow cannot infer (UUID objects, integers beyond int64, ...).
+    return _checked_dataframe(rows, column_names, struct_paths)
+
+
+def _checked_dataframe(
+    rows: Sequence[Any],
+    column_names: Sequence[str],
+    struct_paths: Optional[Mapping[str, StructPaths]],
+) -> Any:
+    if struct_paths is not None:
+        mapping_rows = rows_use_mapping_shape(rows)
+        for index, name in enumerate(column_names):
+            values = (row.get(name) if mapping_rows else row[index] for row in rows)
+            if _pandas_changes_nested_values(values, struct_paths.get(name, ())):
+                return None
     return build_bulk_insert_dataframe(rows, column_names)
 
 

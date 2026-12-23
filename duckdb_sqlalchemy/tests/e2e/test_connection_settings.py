@@ -2,6 +2,7 @@
 
 import json
 import os
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +61,20 @@ def test_other_filesystem_for_the_same_protocol_raises(
     with open_with(first, one), open_with(second, two), open_with(first, one):
         with pytest.raises(exc.DBAPIError, match="already been registered"):
             open_with(first, two)
+
+
+def test_columns_must_be_a_list() -> None:
+    with pytest.raises(TypeError, match=r"\['range'\]"):
+        table_function("range", 3, columns="range")
+
+
+def test_empty_pool_variable_is_ignored(
+    make_engine: EngineFactory, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DUCKDB_SQLALCHEMY_POOL", "")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert isinstance(make_engine(db_path).pool, QueuePool)
 
 
 def test_locked_settings_must_match(make_engine: EngineFactory, db_path: Path) -> None:

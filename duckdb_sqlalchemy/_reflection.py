@@ -57,6 +57,7 @@ if TYPE_CHECKING:
 
     from .capabilities import DuckDBCapabilities
 
+_NAMED_TYPE_LOADER_ARGUMENT = SQLALCHEMY_VERSION >= Version("2.1.0b1")
 _EMPTY_NAMED_TYPE_LOADER = SimpleNamespace(enums={}, domains={})
 
 
@@ -1051,7 +1052,7 @@ class ReflectionDialect(PGDialect_psycopg2):
     ) -> Any:
         reflect_type = getattr(super(), "_reflect_type", None)
         if reflect_type is not None:
-            if SQLALCHEMY_VERSION >= Version("2.1.0b1"):
+            if _NAMED_TYPE_LOADER_ARGUMENT:
                 return reflect_type(
                     format_type,
                     _EMPTY_NAMED_TYPE_LOADER,

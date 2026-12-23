@@ -18,7 +18,7 @@ from typing import (
     cast,
 )
 
-from sqlalchemy import DateTime, inspect, literal_column, select, text, util
+from sqlalchemy import DateTime, String, inspect, literal_column, select, text, util
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.elements import ClauseElement
 from sqlalchemy.sql.expression import Executable
@@ -322,8 +322,11 @@ def _csv_value(
         return null_marker
     # The common scalar types need no conversion. In particular, avoid
     # looking up pandas and testing Mapping membership for every cell.
-    if type(value) in (str, int, float, bool):
+    if type(value) in (str, int, float):
         return value
+    if type(value) is bool:
+        # DuckDB's own spelling, which a text column keeps.
+        return "true" if value else "false"
     if _is_pandas_missing(value):
         return null_marker
     if (
@@ -376,10 +379,21 @@ def _csv_writer_options(options: Mapping[str, Any]) -> Dict[str, Any]:
     return writer_options
 
 
-def _timestamptz_columns(
+def _timestamptz_text(value: datetime.datetime) -> str:
+    """``value`` as DuckDB casts a TIMESTAMPTZ to VARCHAR."""
+    text = value.replace(tzinfo=None).isoformat(" ")
+    if value.microsecond:
+        text = text.rstrip("0")
+    offset = value.utcoffset() or datetime.timedelta(0)
+    minutes = abs(offset) // datetime.timedelta(minutes=1)
+    text += f"{'-' if offset < datetime.timedelta(0) else '+'}{minutes // 60:02}"
+    return f"{text}:{minutes % 60:02}" if minutes % 60 else text
+
+
+def _aware_datetime_columns(
     connection: Any, table: TableLike, columns: Optional[Sequence[str]]
-) -> Sequence[bool]:
-    """Whether each CSV column of ``table`` is a TIMESTAMPTZ column."""
+) -> Sequence[Optional[str]]:
+    """ "timestamptz" or "text" for such CSV columns of ``table``, else None."""
     if not columns and hasattr(connection, "dialect"):
         # COPY omits generated columns, whereas DESCRIBE SELECT * includes
         # them. Reflect the physical target, including schema translation.
@@ -388,7 +402,11 @@ def _timestamptz_columns(
         else:
             schema, _, name = _format_table(connection, table).rpartition(".")
         return [
-            isinstance(column["type"], DateTime) and column["type"].timezone
+            "timestamptz"
+            if isinstance(column["type"], DateTime) and column["type"].timezone
+            else "text"
+            if isinstance(column["type"], String)
+            else None
             for column in inspect(connection).get_columns(name, schema=schema or None)
             if not column.get("computed")
         ]
@@ -404,10 +422,12 @@ def _timestamptz_columns(
         )
     else:
         result = connection.execute(sql)
-    return [
-        str(row[1]).upper() in {"TIMESTAMP WITH TIME ZONE", "TIMESTAMPTZ_NS"}
-        for row in result.fetchall()
-    ]
+    kinds = {
+        "TIMESTAMP WITH TIME ZONE": "timestamptz",
+        "TIMESTAMPTZ_NS": "timestamptz",
+        "VARCHAR": "text",
+    }
+    return [kinds.get(str(row[1]).upper()) for row in result.fetchall()]
 
 
 def _check_implicit_width(
@@ -493,7 +513,8 @@ def _copy_rows_as_csv_chunks(
     count = 0
     primary = None
     zone: Optional[datetime.tzinfo] = None
-    tz_columns: Optional[Sequence[bool]] = None
+    aware_columns: Optional[Sequence[Optional[str]]] = None
+    ambiguous = False
 
     def aware_datetime(value: datetime.datetime, index: int) -> str:
         # A regular INSERT converts an aware datetime to the session zone for
@@ -502,14 +523,18 @@ def _copy_rows_as_csv_chunks(
         # zone. (DuckDB before 1.4 applies an offset when reading TIMESTAMP,
         # later versions drop it.) A wall time the session zone repeats is
         # ambiguous for TIMESTAMPTZ, so keep its offset for those columns only.
-        nonlocal zone, tz_columns
-        if zone is None:
+        # A text column stores the wall time with its offset.
+        nonlocal zone, aware_columns, ambiguous
+        if zone is None or aware_columns is None:
             zone = _session_time_zone(connection)
+            aware_columns = _aware_datetime_columns(connection, table, columns)
         local = value.astimezone(zone)
+        kind = aware_columns[index] if index < len(aware_columns) else None
+        if kind == "text":
+            return _timestamptz_text(local)
         if local.replace(fold=1 - local.fold).utcoffset() != local.utcoffset():
-            if tz_columns is None:
-                tz_columns = _timestamptz_columns(connection, table, columns)
-            if index < len(tz_columns) and tz_columns[index]:
+            ambiguous = True
+            if kind == "timestamptz":
                 return local.isoformat(" ")
         return local.replace(tzinfo=None).isoformat(" ")
 
@@ -537,7 +562,11 @@ def _copy_rows_as_csv_chunks(
                         f"copy_from_rows row {row_index} has {len(fields)} values, "
                         f"expected {width}"
                     )
-                if tz_columns is not None and len(tz_columns) != width:
+                if (
+                    ambiguous
+                    and aware_columns is not None
+                    and len(aware_columns) != width
+                ):
                     raise ValueError(
                         "copy_from_rows cannot match ambiguous timestamps to writable "
                         "columns. Pass columns explicitly."
@@ -779,6 +808,10 @@ def insert_from_arrow(
     target = _format_table(connection, table)
     targets = ", ".join(preparer.quote_identifier(name) for name in target_columns)
     view_name = f"__duckdb_sa_arrow_{uuid.uuid4().hex}"
+    if getattr(connection, "_is_future", True) and not connection.in_transaction():
+        # Register inside the transaction. A rollback would otherwise undo only
+        # the unregister below and keep the view and its Arrow data.
+        connection.begin()
     dbapi_connection = connection.connection.dbapi_connection
     dbapi_connection.register(view_name, data)
     try:

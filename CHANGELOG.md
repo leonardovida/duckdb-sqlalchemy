@@ -16,6 +16,13 @@ preserved from the upstream project for historical context.
 
 ### Bug Fixes
 
+- INSERT statements with 1,000 rows or more store the same values as smaller ones for columns that mix dates or times with numbers and for dictionaries in `Variant`, `String` and untyped columns. Numbers next to dates were stored as dates in 1970, and dictionaries with different keys were merged and padded with NULL. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- Large batches of lists that mix booleans and integers, and `Struct` rows with a varying key order when only pandas is installed, no longer fail. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- `VarInt` columns return `int` values instead of strings and accept integers beyond 128 bits. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- `ARRAY(FixedArray(...))` returns the stored value without `dimensions=1`. Text items were split into characters, and other items raised an error. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- `copy_from_rows()` writes booleans and time-zone-aware datetimes to text columns as an INSERT does, for example `true` and `2024-07-01 08:00:00-04`. It wrote `True` and dropped the offset. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- `insert_from_arrow()` no longer keeps its temporary view and the Arrow data in memory after a rollback. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- An empty `DUCKDB_SQLALCHEMY_POOL` variable is ignored without a warning, and a string passed as `columns` to `table_function()`, `read_parquet()` and similar functions raises `TypeError` instead of naming one column per character. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 - Alembic operations that rebuild a table with foreign keys no longer damage the tables it references. After `op.alter_column()` or `op.add_column()` on an indexed child table, or a batch rebuild, every delete and drop on the parent failed with "Table with name _alembic_tmp_... does not exist", even after reopening the file. [#267](https://github.com/leonardovida/duckdb-sqlalchemy/pull/267)
 - Reflected defaults, CHECK constraints, generated columns and index expressions that contain `:name` keep it when the table is created again or rendered in a migration. It was replaced with `NULL`. [#267](https://github.com/leonardovida/duckdb-sqlalchemy/pull/267)
 - Rebuilding or recreating a reflected table keeps collations and `TIMESTAMP_S` and `TIMESTAMP_MS` columns. [#267](https://github.com/leonardovida/duckdb-sqlalchemy/pull/267)
@@ -31,8 +38,13 @@ preserved from the upstream project for historical context.
 - `URL(session_context={...})` writes JSON, and `create_motherduck_engine(performance=True)` keeps an explicit `pool`. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
 - Conflicts between transactions that create, alter or drop the same table carry a matching hint. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
 
+### Performance
+
+- Bulk inserts of list and `Struct` columns use less CPU time, about 12 to 30 percent in local tests with 50,000 rows. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+
 ### Documentation
 
+- The performance guide lists every case that keeps a batch on the ordinary insert path. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 - The guides cover Windows paths and explain why a plain `duckdb.connect()` conflicts with an engine on the same file. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
 
 ## [2.0.1.8](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.7...v2.0.1.8) (2026-12-22)
