@@ -132,7 +132,30 @@ class UInteger(DuckDBInteger):
 if IS_GT_1:
 
     class VarInt(DuckDBInteger):
-        pass
+        """Integer of any size, stored as BIGNUM (VARINT before DuckDB 1.4)."""
+
+        def bind_processor(self, dialect: Dialect) -> Any:
+            def process(value: Any) -> Any:
+                # DuckDB binds integers of up to 128 bits.
+                if type(value) is int and not -(2**127) <= value < 2**127:
+                    return str(value)
+                return _process_decimal_bind(value)
+
+            return process
+
+        def result_processor(self, dialect: Dialect, coltype: object) -> Any:
+            # DuckDB returns BIGNUM values as strings.
+            return lambda value: None if value is None else int(value)
+
+        def literal_processor(self, dialect: Dialect) -> Any:
+            def process(value: Any) -> str:
+                number = int(value)
+                if -(2**127) <= number < 2**127:
+                    return str(number)
+                # DuckDB reads longer numbers as DOUBLE.
+                return f"CAST('{number}' AS VARINT)"
+
+            return process
 
 
 def compile_uint(element: Integer, compiler: PGTypeCompiler, **kw: Any) -> str:
@@ -563,6 +586,13 @@ class DuckDBArray(PGARRAY):
         # The 1.4 PostgreSQL ARRAY bind_expression returns its input unchanged.
         # Restore the base hook so this no-op does not disable bulk registration.
         bind_expression = TypeEngine.bind_expression
+
+    def __init__(self, item_type: TV, *args: Any, **kwargs: Any) -> None:
+        super().__init__(typing.cast(Any, item_type), *args, **kwargs)
+        if self.dimensions is None and isinstance(self.item_type, FixedArray):
+            # Without a number of dimensions SQLAlchemy looks for the items
+            # below every nested list, which would enter the fixed-size arrays.
+            self.dimensions = 1
 
     def bind_processor(self, dialect: Dialect) -> Any:
         processor = super().bind_processor(dialect)

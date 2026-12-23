@@ -530,6 +530,32 @@ class Dialect(ReflectionDialect):
             )
         return bool(members) and all(map(self._has_only_numeric_members, members))
 
+    def _struct_paths(self, type_: Any, path: Tuple[Any, ...] = ()) -> Set[Any]:
+        """Where a type declares STRUCT fields. See ``StructPaths``."""
+        type_impl = self._bulk_insert_type_impl(type_)
+        if isinstance(type_impl, sqltypes.ARRAY):
+            nested = isinstance(
+                self._bulk_insert_type_impl(type_impl.item_type), FixedArray
+            )
+            depths = [type_impl.dimensions or 1]
+            if type_impl.dimensions is None and not nested:
+                depths = [1, 2, 3]
+            return {
+                found
+                for depth in depths
+                for found in self._struct_paths(
+                    type_impl.item_type, path + (None,) * depth
+                )
+            }
+        if isinstance(type_impl, FixedArray):
+            return self._struct_paths(type_impl.item_type, (*path, None))
+        if not isinstance(type_impl, Struct) or not type_impl._fields:
+            return set()
+        paths = {path}
+        for name, member in type_impl._fields:
+            paths |= self._struct_paths(member, (*path, name.lower()))
+        return paths
+
     def _build_bulk_insert_data(
         self, context: Any, parameters: Sequence[Any], column_names: List[str]
     ) -> Any:
@@ -542,7 +568,11 @@ class Dialect(ReflectionDialect):
             and self._has_only_numeric_members(table.c[name].type)
         }
         return _build_bulk_insert_data(
-            parameters, column_names, numeric, numeric_leaves
+            parameters,
+            column_names,
+            numeric,
+            numeric_leaves,
+            {name: self._struct_paths(table.c[name].type) for name in column_names},
         )
 
     def _reaches_copy_threshold(self, context: Any, parameters: Sequence[Any]) -> bool:
