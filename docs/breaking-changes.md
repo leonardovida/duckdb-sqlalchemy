@@ -18,6 +18,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
+
 - **Unsupported objects in large INSERTs**. Batches of 1,000 rows or more raise `NotSupportedError` for values DuckDB cannot bind, such as plain `enum.Enum` members, `pathlib.Path`, `Fraction` and `ipaddress` objects, as smaller batches always did. They were stored as text such as `Color.red` or `<Item object at 0x...>` before. Pass `member.value` or `str(value)`, or declare the column with `Enum`, and check text columns that were loaded this way. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
 - **NumPy scalars as parameters**. Values such as `np.int64(1)` and `np.float32(1.5)` bind in every statement, also inside lists and dictionaries. Statements below 1,000 rows raised `NotSupportedError` before. Conversions with `.item()` can stay or be removed. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
 - **Array columns in generated migrations**. Alembic autogenerate writes the items of `postgresql.ARRAY` with their module, for example `postgresql.ARRAY(sa.String())`, and writes `DuckDBArray` columns as `sa.ARRAY`. Existing revision files keep working. Update tests that compare the generated text. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)

@@ -8,6 +8,23 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
+
+### Highlights
+
+- Table reflection no longer raises `TypeError` on SQLAlchemy 2.0.29 to 2.0.44. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- INSERT statements with 1,000 rows or more store the same values as smaller ones. Some batches stored wrong dates, merged dictionaries or the text of unsupported objects without an error. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268), [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- Alembic operations on tables with foreign keys no longer leave the referenced tables unusable. [#267](https://github.com/leonardovida/duckdb-sqlalchemy/pull/267)
+
+### Upgrading from 2.0.1.8
+
+1. Upgrade the package, for example with `pip install --upgrade duckdb-sqlalchemy`.
+2. Review the [behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html) and the Compatibility section below.
+3. Review the first migration that Alembic autogenerate creates after the upgrade, because more type changes are detected.
+4. Check data loaded with 1,000 rows or more per INSERT by 2.0.1.7 or 2.0.1.8, or with 10,000 rows or more by earlier versions, if a column mixed dates with numbers, or held dictionaries with different keys or objects such as `enum.Enum` members.
+
+Databases in which a table can no longer be deleted from or dropped after an earlier Alembic migration are not repaired by the upgrade.
+
 ### Features
 
 - `engine.dialect.dbapi` exposes the PEP 249 exception classes, such as `OperationalError` and `IntegrityError`, which some tools read from the driver module. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
@@ -47,13 +64,25 @@ preserved from the upstream project for historical context.
 
 ### Performance
 
-- Bulk inserts of long numeric lists, such as embedding vectors, use about 80 percent less CPU time in a local test with 2,000 rows of 256 numbers. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
-- Bulk inserts of list and `Struct` columns use less CPU time, about 12 to 30 percent in local tests with 50,000 rows. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- Bulk inserts of long numeric lists, such as embedding vectors, use up to about 80 percent less CPU time. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- Bulk inserts of list and `Struct` columns use about 12 to 30 percent less CPU time. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+
+### Compatibility
+
+- Large INSERT statements raise `NotSupportedError` for objects DuckDB cannot bind, such as plain `enum.Enum` members and `pathlib.Path` values, instead of storing their text. Applications should pass `member.value` or `str(value)`, or declare the column with `Enum`. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- `VarInt` columns return `int` instead of `str`. Comparisons with strings must be updated. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- `op.rename_table()` raises `CommandError` for a table with foreign keys. The table must be created under the new name and its rows copied. [#267](https://github.com/leonardovida/duckdb-sqlalchemy/pull/267)
+- `TIMESTAMP_S` and `TIMESTAMP_MS` columns reflect as `TimestampS` and `TimestampMs`. Models should use these types to avoid reported type changes. [#267](https://github.com/leonardovida/duckdb-sqlalchemy/pull/267)
+- `literal_binds`, `CreateView` and `CreateTableAs` render typed literals, so created columns have types such as `DATE` instead of `VARCHAR`. Views built from such literals should be recreated. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- `preload_extensions` downloads missing extensions. Setting `autoinstall_known_extensions` to `False` keeps the previous error. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- The [behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html) page lists every change in this release.
 
 ### Documentation
 
 - The performance guide lists every case that keeps a batch on the ordinary insert path. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 - The guides cover Windows paths and explain why a plain `duckdb.connect()` conflicts with an engine on the same file. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9
 
 ## [2.0.1.8](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.7...v2.0.1.8) (2026-12-22)
 
