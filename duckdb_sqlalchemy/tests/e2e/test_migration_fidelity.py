@@ -171,6 +171,49 @@ def test_rename_on_an_indexed_table_updates_expressions(
                 connection.exec_driver_sql("INSERT INTO t VALUES (2, 5, {'a': -1})")
 
 
+@pytest.mark.parametrize(
+    "name", ["is", "and", "integer", "date", "zone", "between", "year", "value", "abs"]
+)
+def test_rename_of_a_column_named_like_a_keyword(
+    make_engine: EngineFactory, name: str
+) -> None:
+    engine = make_engine("duckdb://")
+    with engine.connect() as connection:
+        _run(
+            connection,
+            f'CREATE TABLE t (x VARCHAR, "{name}" INTEGER, '
+            f'g INTEGER GENERATED ALWAYS AS ("{name}" + CAST(x AS INTEGER)), '
+            f'CHECK ("{name}" > 0 AND x IS NOT NULL AND CAST(x AS INTEGER) < 9 '
+            "AND CAST(x AS DATE) IS DISTINCT FROM DATE '2024-01-01' "
+            "AND CAST(x AS TIMESTAMP WITH TIME ZONE) IS NULL "
+            f"AND (x > '0' AND abs(\"{name}\") BETWEEN 1 AND 99)))".replace(
+                "CAST(x AS DATE)", "TRY_CAST(x AS DATE)"
+            ).replace("CAST(x AS TIMESTAMP", "TRY_CAST(x AS TIMESTAMP"),
+            "CREATE INDEX i ON t (x)",
+            "INSERT INTO t VALUES ('5', 2)",
+        )
+        _operations(connection).alter_column("t", name, new_column_name="flag")
+        connection.commit()
+        assert tuple(connection.exec_driver_sql("SELECT * FROM t").one()) == ("5", 2, 7)
+        with pytest.raises(sa.exc.IntegrityError):
+            connection.exec_driver_sql("INSERT INTO t VALUES ('5', -2)")
+
+
+def test_rename_in_hand_written_expressions() -> None:
+    from duckdb_sqlalchemy.alembic_impl import _rename_columns_in_sql
+
+    renames = {"day": "d", "value": "v w", "date": "x"}
+    for before, after in {
+        "value > 0 AND s.value = 1": '"v w" > 0 AND s.value = 1',
+        "now() - INTERVAL 3 day < date": 'now() - INTERVAL 3 day < "x"',
+        "date > date '2024-01-01'": "\"x\" > date '2024-01-01'",
+        "a1 = value::date": 'a1 = "v w"::date',
+        "cast(date AS date) = lower('date')": "cast(\"x\" AS date) = lower('date')",
+        "(cast(day as decimal(3, 1)) + day)": '(cast("d" as decimal(3, 1)) + "d")',
+    }.items():
+        assert _rename_columns_in_sql(before, renames) == after
+
+
 def test_exists_flags_on_an_indexed_table(make_engine: EngineFactory) -> None:
     engine = make_engine("duckdb://")
     with engine.connect() as connection:

@@ -35,6 +35,7 @@ from sqlalchemy.sql.elements import TextClause
 from ._ddl import (
     _column_needs_implicit_sequence,
     _escape_text_binds,
+    _get_reserved_words,
     _implicit_sequence_ddl_name,
     _unescape_text_binds,
 )
@@ -737,6 +738,8 @@ def _column_names(columns: Collection[Any]) -> Tuple[str, ...]:
 # A string literal, a quoted identifier, or a bare word.
 _SQL_TOKEN_RE = re.compile(r"""'(?:[^']|'')*'|"((?:[^"]|"")*)"|([A-Za-z_][\w$]*)""")
 
+_SQL_TOKEN_OR_PARENTHESIS_RE = re.compile(_SQL_TOKEN_RE.pattern + "|[()]")
+
 
 def _normalize_index_sql(value: str) -> str:
     """Index expression SQL without case, spacing, identifier quotes or outer
@@ -755,18 +758,50 @@ def _normalize_index_sql(value: str) -> str:
     )
 
 
+def _cast_type_spans(sql: str) -> List[Tuple[int, int]]:
+    """Where the types of ``CAST(value AS type)`` are in an expression."""
+    spans = []
+    # The start of the type in each open parenthesis, once its AS was read.
+    starts: List[Optional[int]] = [None]
+    for match in _SQL_TOKEN_OR_PARENTHESIS_RE.finditer(sql):
+        token = match.group()
+        if token == "(":
+            starts.append(None)
+        elif token == ")" and len(starts) > 1:
+            start = starts.pop()
+            if start is not None:
+                spans.append((start, match.start()))
+        elif token.upper() == "AS" and starts[-1] is None:
+            starts[-1] = match.end()
+    return spans
+
+
 def _rename_columns_in_sql(sql: str, renames: Dict[str, str]) -> str:
     """Replace column names in an expression, as DuckDB's RENAME COLUMN does."""
+    keywords = _get_reserved_words() | {"between"}
+    types = _cast_type_spans(sql)
+
+    def is_syntax(word: str, start: int, end: int) -> bool:
+        """Whether an unquoted word is a keyword, function or type here."""
+        before, after = sql[:start].rstrip(), sql[end:].lstrip()
+        return (
+            word.lower() in keywords
+            or after.startswith(("(", "'"))  # lower(x), DATE '2024-01-01'
+            or before.endswith("::")
+            # A unit, as in INTERVAL 3 day
+            or re.search(r"(?:'|(?<![\w$])[\d.]+)$", before) is not None
+        )
 
     def replace(match: Any) -> str:
         quoted, bare = match.groups()
         name = quoted.replace('""', '"') if quoted is not None else bare
+        start, end = match.span()
         if (
             name is None
             or name.lower() not in renames
-            # a STRUCT field, or a function
-            or sql[: match.start()].rstrip().endswith(".")
-            or (bare is not None and sql[match.end() :].lstrip().startswith("("))
+            or sql[:start].rstrip().endswith(".")  # a STRUCT field
+            or any(first <= start < last for first, last in types)
+            or (bare is not None and is_syntax(bare, start, end))
         ):
             return match.group()
         return '"' + renames[name.lower()].replace('"', '""') + '"'
