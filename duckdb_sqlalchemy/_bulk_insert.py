@@ -497,6 +497,9 @@ def build_bulk_insert_dataframe(
             ):
                 return None
             kinds = {type(value) for value in values if value is not None}
+            if len(kinds) > 1 and any(hasattr(kind, "dtype") for kind in kinds):
+                # DuckDB reads a column of several NumPy types as text.
+                return None
             if len(kinds) > 1 and not all(
                 value is None
                 or (isinstance(value, Real) and not isinstance(value, bool))

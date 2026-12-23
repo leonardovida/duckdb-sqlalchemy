@@ -156,6 +156,23 @@ def test_datetime64_next_to_other_scalars_does_not_crash(
     assert small[0] == "2024-02-29 01:02:03"
 
 
+@pytest.mark.parametrize("rows", [2, 1000])
+def test_mixed_numpy_integers_are_not_read_as_text(
+    make_engine: EngineFactory, rows: int
+) -> None:
+    # An INTERVAL column took 7 for the text of seven seconds.
+    values = [np.int8(0), np.uint16(7)]
+    with pytest.raises(sa.exc.DBAPIError, match="INTERVAL"):
+        _insert(make_engine("duckdb://"), Interval, values[1], rows)
+    table = Table("t", MetaData(), Column("v", Interval))
+    with make_engine("duckdb://").connect() as connection:
+        table.create(connection)
+        with pytest.raises(sa.exc.DBAPIError, match="INTERVAL"):
+            connection.execute(
+                table.insert(), [{"v": values[i % 2]} for i in range(rows)]
+            )
+
+
 def _insert_pair(engine: Any, values: List[Any], rows: int, nested: bool) -> List[Any]:
     """Store both values as text, in alternating rows."""
     type_: Any = ARRAY(String) if nested else String
