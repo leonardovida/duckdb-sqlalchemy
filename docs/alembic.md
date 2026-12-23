@@ -74,7 +74,7 @@ autogenerate again right after `upgrade head` produces an empty migration.
 DuckDB:
 
 - `FixedArray`, `Struct`, `Map`, `Union`, DuckDB scalar types (`UInt8`–`UInt64`,
-  `HugeInteger`, `VarInt`, `TimestampNs`, `TimestampTzNs`, `TimeNs`, `Variant`, `Geometry`), and
+  `HugeInteger`, `VarInt`, `TimestampS`, `TimestampMs`, `TimestampNs`, `TimestampTzNs`, `TimeNs`, `Variant`, `Geometry`), and
   `ARRAY` columns containing them render using `duckdb_sqlalchemy.datatypes` in
   the migration, and the file adds `import duckdb_sqlalchemy.datatypes`.
 - With `compare_type=True` (Alembic's default), a nested type whose fields
@@ -163,6 +163,13 @@ schema and quote the new table name as a single identifier.
 
 ## Known limitations
 
+- **Renaming a table that has foreign keys.** DuckDB keeps the old name in the
+  tables that it references, so later deletes and drops on them fail.
+  `op.rename_table()` raises a `CommandError` for such a table. Create the new
+  table, copy the rows with `INSERT INTO ... SELECT`, and drop the old one.
+  Batch recreation works, because the dialect replaces its final rename with a
+  second copy. Offline (`--sql`) scripts cannot check for foreign keys.
+- **Tables that reference themselves** cannot be recreated in batch mode.
 - **Renaming a table that has an index.** DuckDB rejects `ALTER TABLE ...
   RENAME TO` while the table has an index. Drop the indexes in one migration,
   rename the table in the next, and create the indexes again.
@@ -170,7 +177,7 @@ schema and quote the new table name as a single identifier.
   drop a constraint by the name DuckDB reports, for example from
   `inspect(conn).get_unique_constraints("items")`.
 - **Server default comparison** compares SQL text, ignoring case, spacing,
-  casts, and enclosing parentheses outside string literals. An expression that
+  casts to the column's own type, and enclosing parentheses outside string literals. An expression that
   DuckDB rewrites in some other way is still reported as changed. Write the
   default the way DuckDB stores it
   (`SELECT column_default FROM duckdb_columns()`), or leave

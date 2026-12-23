@@ -27,11 +27,12 @@ from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2
 from sqlalchemy.exc import NoSuchTableError
 from sqlalchemy.sql import bindparam
 from sqlalchemy.sql.compiler import IdentifierPreparer
+from sqlalchemy.sql.elements import TextClause
 from sqlalchemy.sql.selectable import Select
 
-from ._ddl import DuckDBIdentifierPreparer
+from ._ddl import DuckDBIdentifierPreparer, _escape_text_binds
 from ._supports import SQLALCHEMY_2, SQLALCHEMY_VERSION, supports_attach
-from .datatypes import ISCHEMA_NAMES, FixedArray, Map, Struct, TimestampTzNs
+from .datatypes import ISCHEMA_NAMES, FixedArray, Geometry, Map, Struct, TimestampTzNs
 from .datatypes import Union as UnionType
 
 if TYPE_CHECKING or SQLALCHEMY_2:
@@ -80,6 +81,19 @@ class DuckDBInspector(PGInspector):
             dialect = cast("ReflectionDialect", self.dialect)
             return dialect.get_enums(conn, schema, info_cache=self.info_cache)
 
+    def get_domains(self, schema: Optional[str] = None) -> Any:
+        """DuckDB has no domain types."""
+        return []
+
+    def reflect_table(self, table: Any, *args: Any, **kwargs: Any) -> None:
+        # SQL that the caller wrote in the Table stays as it is.
+        written = {id(element) for element in _table_sql_elements(table)}
+        super().reflect_table(table, *args, **kwargs)
+        for element in _table_sql_elements(table):
+            if id(element) not in written:
+                element.text = _escape_text_binds(element.text)
+                element._bindparams = {}
+
     def get_triggers(
         self, table_name: str, schema: Optional[str] = None
     ) -> List[Dict[str, Any]]:
@@ -99,6 +113,18 @@ class DuckDBInspector(PGInspector):
             raise
         except Exception as e:
             raise NotImplementedError() from e
+
+
+def _table_sql_elements(table: Any) -> List[Any]:
+    """The text() elements in a table's defaults, constraints and indexes."""
+    elements: List[Any] = []
+    for column in table.columns:
+        elements.append(getattr(column.server_default, "arg", None))
+        elements.append(getattr(column.computed, "sqltext", None))
+    elements.extend(getattr(item, "sqltext", None) for item in table.constraints)
+    for index in table.indexes:
+        elements.extend(index.expressions)
+    return [element for element in elements if isinstance(element, TextClause)]
 
 
 # Tables and views with their comments, as one relation for reflection queries.
@@ -176,6 +202,20 @@ def _generated_column_expression(
                     if depth == 0:
                         return table_sql[begin:index].strip()
             return None
+    return None
+
+
+def _column_collation(table_sql: str, column_name: str) -> Optional[str]:
+    """The collation of a VARCHAR column in a CREATE TABLE statement, if any."""
+    quoted = '"' + column_name.replace('"', '""') + '"'
+    # Match string literals first, so a default cannot look like a column.
+    pattern = re.compile(
+        r"'(?:[^']|'')*'|(?:\(|, )(?:%s|%s) VARCHAR COLLATE (\w+(?:\.\w+)*)"
+        % (re.escape(quoted), re.escape(column_name))
+    )
+    for match in pattern.finditer(table_sql):
+        if match.group(1):
+            return match.group(1)
     return None
 
 
@@ -1097,6 +1137,9 @@ class ReflectionDialect(PGDialect_psycopg2):
             reflected = sqltypes.JSON()
         elif upper == "BLOB":
             reflected = sqltypes.LargeBinary()
+        elif upper.startswith("GEOMETRY(") and normalized.endswith("')"):
+            crs = normalized[normalized.index("'") + 1 : -2].replace("''", "'")
+            reflected = Geometry(crs)
         elif upper == "TIMESTAMPTZ_NS":
             reflected = TimestampTzNs()
         elif upper in {"TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"}:
@@ -1144,36 +1187,42 @@ class ReflectionDialect(PGDialect_psycopg2):
                     reflected = sqltypes.ARRAY(reflected, dimensions=1)
         return reflected
 
-    def _generated_column_expressions(
+    def _columns_from_table_sql(
         self, connection: "Connection", rows: Sequence[Dict[str, Any]]
-    ) -> Dict[Tuple[str, str, str, str], str]:
-        """Expressions of generated columns, keyed by lower-cased table name.
+    ) -> Tuple[
+        Dict[Tuple[str, str, str, str], str], Dict[Tuple[str, str, str, str], str]
+    ]:
+        """Generated expressions and collations, keyed by lower-cased table name.
 
         duckdb_columns() reports a generated column's expression as its
-        default, so only the table's CREATE statement tells the two apart.
+        default and omits collations, so only the table's CREATE statement
+        has either.
         """
         candidates = [
             row
             for row in rows
-            if row["column_default"] is not None
+            if row["data_type"] == "VARCHAR"
+            or row["column_default"] is not None
             and not re.match(r"^nextval\s*\(", row["column_default"], re.IGNORECASE)
         ]
         if not candidates:
-            return {}
+            return {}, {}
         names = sorted({row["table_name"].lower() for row in candidates})
         result = connection.execute(
             text(
                 "SELECT database_name, schema_name, table_name, sql "
                 "FROM duckdb_tables() WHERE lower(table_name) IN "
-                "(SELECT unnest(CAST(:names AS VARCHAR[])))"
+                "(SELECT unnest(CAST(:names AS VARCHAR[]))) "
+                "AND (contains(sql, 'GENERATED ALWAYS AS(') "
+                "OR contains(sql, ' COLLATE '))"
             ),
             {"names": names},
         )
         table_sql = {
             (database_name, schema_name, table_name.lower()): sql
             for database_name, schema_name, table_name, sql in result
-            if sql and "GENERATED ALWAYS AS(" in sql
         }
+        collations: Dict[Tuple[str, str, str, str], str] = {}
         expressions: Dict[Tuple[str, str, str, str], str] = {}
         for row in candidates:
             sql = table_sql.get(
@@ -1181,18 +1230,22 @@ class ReflectionDialect(PGDialect_psycopg2):
             )
             if sql is None:
                 continue
+            key = (
+                row["database_name"],
+                row["schema_name"],
+                row["table_name"].lower(),
+                row["column_name"],
+            )
             expression = _generated_column_expression(
                 sql, row["column_name"], row["data_type"]
             )
             if expression is not None:
-                key = (
-                    row["database_name"],
-                    row["schema_name"],
-                    row["table_name"].lower(),
-                    row["column_name"],
-                )
                 expressions[key] = expression
-        return expressions
+            elif row["data_type"] == "VARCHAR":
+                collation = _column_collation(sql, row["column_name"])
+                if collation is not None:
+                    collations[key] = collation
+        return expressions, collations
 
     def _duckdb_columns_from_rows(
         self, connection: "Connection", rows: Sequence[Dict[str, Any]]
@@ -1205,7 +1258,7 @@ class ReflectionDialect(PGDialect_psycopg2):
                 if row["data_type"].upper().startswith("ENUM")
             ],
         )
-        generated = self._generated_column_expressions(connection, rows)
+        generated, collations = self._columns_from_table_sql(connection, rows)
         columns: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
         for row in rows:
             column: Dict[str, Any] = {
@@ -1225,14 +1278,15 @@ class ReflectionDialect(PGDialect_psycopg2):
                 ),
                 "comment": row["comment"],
             }
-            expression = generated.get(
-                (
-                    row["database_name"],
-                    row["schema_name"],
-                    row["table_name"].lower(),
-                    row["column_name"],
-                )
+            key = (
+                row["database_name"],
+                row["schema_name"],
+                row["table_name"].lower(),
+                row["column_name"],
             )
+            if key in collations:
+                column["type"] = sqltypes.String(collation=collations[key])
+            expression = generated.get(key)
             if expression is not None:
                 column["default"] = None
                 column["computed"] = {"sqltext": expression, "persisted": False}
@@ -1580,7 +1634,8 @@ class ReflectionDialect(PGDialect_psycopg2):
                 {
                     "name": row["constraint_name"],
                     "sqltext": _strip_enclosing_parentheses(row["expression"] or ""),
-                    "comment": None,
+                    # 1.4 passes unknown keys on to CheckConstraint, which rejects them.
+                    **({"comment": None} if SQLALCHEMY_2 else {}),
                 }
                 for row in table_rows
             ]

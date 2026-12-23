@@ -23,11 +23,21 @@ from alembic.ddl.base import (
 from alembic.ddl.impl import ComparisonResult, DefaultImpl
 from alembic.util.sqla_compat import is_expression_index
 from packaging.version import Version
-from sqlalchemy import inspect, schema, text
+from sqlalchemy import column as sql_column
+from sqlalchemy import inspect, schema, select, text
+from sqlalchemy import table as sql_table
 from sqlalchemy import types as sqltypes
+from sqlalchemy.exc import CompileError
 from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.schema import DropTable
+from sqlalchemy.sql.elements import TextClause
 
-from ._ddl import _column_needs_implicit_sequence, _implicit_sequence_ddl_name
+from ._ddl import (
+    _column_needs_implicit_sequence,
+    _escape_text_binds,
+    _implicit_sequence_ddl_name,
+    _unescape_text_binds,
+)
 from ._reflection import DuckDBInspector, _strip_enclosing_parentheses
 from ._supports import duckdb_version
 from .datatypes import (
@@ -37,7 +47,9 @@ from .datatypes import (
     Map,
     Struct,
     TimeNs,
+    TimestampMs,
     TimestampNs,
+    TimestampS,
     TimestampTzNs,
     Union,
     Variant,
@@ -70,11 +82,112 @@ def _integer_name(ddl: str) -> str:
     return _INTEGER_ALIASES.get(name, name)
 
 
+# Type names that create the same DuckDB column.
+_TYPE_ALIASES = {
+    **_INTEGER_ALIASES,
+    "bytea": "blob",
+    "binary": "blob",
+    "varbinary": "blob",
+    "datetime": "timestamp",
+    "timestamp without time zone": "timestamp",
+    "timestamptz": "timestamp with time zone",
+    "time without time zone": "time",
+    "timetz": "time with time zone",
+    "char": "varchar",
+    "bpchar": "varchar",
+    "nchar": "varchar",
+    "nvarchar": "varchar",
+    "text": "varchar",
+    "string": "varchar",
+    "bool": "boolean",
+    "int": "integer",
+    "float4": "real",
+    "float": "real",
+    "float8": "double",
+    "double precision": "double",
+    "bitstring": "bit",
+}
+_TYPE_NAME_RE = re.compile(r"([^()]+?)\s*(?:\(([\d\s,]*)\)(.*))?", re.DOTALL)
+
+
+def _duckdb_type_name(ddl: str) -> str:
+    """One spelling for every name of the same scalar DuckDB type."""
+    name = re.sub(r"\s+", " ", ddl.strip().lower().replace('"', ""))
+    match = _TYPE_NAME_RE.fullmatch(name)
+    if match is None:
+        return name
+    base, arguments, rest = match.groups()
+    if base in ("numeric", "decimal", "dec"):
+        # DuckDB's DECIMAL is DECIMAL(18, 3), and DECIMAL(4) is DECIMAL(4, 0).
+        precision, _, scale = (arguments or "18,3").replace(" ", "").partition(",")
+        return f"decimal({precision},{scale or 0})"
+    if base == "timestamp" and arguments and not (rest or "").strip():
+        # DuckDB picks TIMESTAMP_S, _MS or _NS from the precision.
+        return name
+    base = re.sub(r" collate .*", "", base + (rest or ""))
+    return _TYPE_ALIASES.get(base, base)
+
+
 class DuckDBImpl(DefaultImpl):
     """Alembic implementation for DuckDB."""
 
     __dialect__ = "duckdb"
     transactional_ddl = True
+
+    def render_ddl_sql_expr(
+        self, expr: Any, is_server_default: bool = False, **kw: Any
+    ) -> str:
+        sql = super().render_ddl_sql_expr(
+            expr, is_server_default=is_server_default, **kw
+        )
+        # Migrations wrap this SQL in text(), except for index expressions.
+        return sql if kw.get("is_index") else _escape_text_binds(sql)
+
+    def rename_table(
+        self, old_table_name: str, new_table_name: str, schema: Optional[str] = None
+    ) -> None:
+        # DuckDB leaves the old name behind in the tables that a renamed table
+        # references. Every later DELETE or DROP on them then fails with
+        # "Table with name ... does not exist", also after reopening the file.
+        batch_tables = getattr(self, "_batch_tables", {})
+        table = batch_tables.pop((schema, str(old_table_name)), None)
+        if table is not None and table.foreign_key_constraints:
+            self._copy_to_new_name(table, new_table_name)
+            return
+        if table is None and not self.as_sql:
+            inspector = inspect(self.connection)
+            assert inspector is not None
+            if inspector.has_table(
+                old_table_name, schema=schema
+            ) and inspector.get_foreign_keys(old_table_name, schema=schema):
+                raise alembic.util.CommandError(
+                    f"Renaming {old_table_name!r} would break the tables its foreign "
+                    "keys reference, because DuckDB keeps the old name there. "
+                    f"Create {new_table_name!r}, copy the rows and drop "
+                    f"{old_table_name!r} instead."
+                )
+        super().rename_table(old_table_name, new_table_name, schema=schema)
+
+    def _copy_to_new_name(self, table: Any, new_table_name: str) -> None:
+        """Create ``table`` again as ``new_table_name`` and drop the old copy."""
+        old_table_name = table.name
+        # Alembic keeps a renamed column under its old key, so pass the columns.
+        columns = [column for column in table.columns if column.computed is None]
+        source = sql_table(
+            old_table_name,
+            *(sql_column(column.name) for column in columns),
+            schema=table.schema,
+        )
+        try:
+            table.name = new_table_name
+            self.create_table(table)
+            self._exec(
+                table.insert().inline().from_select(columns, select(*source.columns))
+            )
+        finally:
+            table.name = old_table_name
+        # Without the table's events, which would drop its sequences.
+        self._exec(DropTable(table))
 
     def prep_table_for_batch(self, batch_impl: Any, table: Any) -> None:
         # Inspector methods take physical names, even on a connection with
@@ -97,6 +210,18 @@ class DuckDBImpl(DefaultImpl):
                     "Drop them explicitly before the batch and recreate them afterwards."
                 )
         new_table = batch_impl.new_table
+        batch_tables = getattr(self, "_batch_tables", {})
+        batch_tables[(new_table.schema, str(new_table.name))] = new_table
+        self._batch_tables = batch_tables
+        for constraint in new_table.foreign_key_constraints:
+            if constraint.referred_table.name in (table.name, new_table.name) and (
+                constraint.referred_table.schema == table.schema
+            ):
+                raise alembic.util.CommandError(
+                    f"{table.fullname!r} cannot be recreated because it references "
+                    "itself, and DuckDB cannot copy such rows in one statement."
+                )
+        _rename_columns_in_expressions(batch_impl)
         # DuckDB computes generated columns and rejects values for them, so
         # the copy into the new table leaves them out.
         for name, column in batch_impl.columns.items():
@@ -144,7 +269,9 @@ class DuckDBImpl(DefaultImpl):
         for column in implicit:
             default = defaults.get(source_names.get(column.name, column.name))
             if default and default.lower().startswith("nextval("):
-                column.server_default = schema.DefaultClause(text(default))
+                column.server_default = schema.DefaultClause(
+                    text(_escape_text_binds(default))
+                )
                 # A copy_from column keeps duckdb_sequence_name, which would
                 # now reject the column as not backed by an implicit sequence.
                 column.dialect_options["duckdb"]["sequence_name"] = None
@@ -169,13 +296,18 @@ class DuckDBImpl(DefaultImpl):
         indexes = self._indexes_blocking_alter(table_name, schema)
         if indexes is None:
             return super().drop_column(table_name, column, schema=schema, **kw)
+        name = self._existing_column(table_name, column.name, schema)
+        if name is None:
+            if kw.get("if_exists"):
+                return None
+            return super().drop_column(table_name, column, schema=schema, **kw)
         with self._recreate(table_name, schema) as batch:
             # Like PostgreSQL's DROP COLUMN, drop the column's own indexes,
             # including expression indexes that use it.
             for index in indexes:
-                if _index_uses_column(index, column.name):
+                if _index_uses_column(index, name):
                     batch.drop_index(index["name"])
-            batch.drop_column(column.name)
+            batch.drop_column(name)
 
     def add_column(
         self, table_name: str, column: Any, schema: Optional[str] = None, **kw: Any
@@ -190,6 +322,11 @@ class DuckDBImpl(DefaultImpl):
                 or self._indexes_blocking_alter(table_name, schema) is not None
             )
         ):
+            if self._existing_column(table_name, column.name, schema) is not None:
+                if kw.get("if_not_exists"):
+                    return
+                # Let DuckDB report the duplicate.
+                return super().add_column(table_name, column, schema=schema, **kw)
             added = column._copy()
             # Alembic creates the column's indexes and constraints afterwards.
             added.index = None
@@ -204,6 +341,10 @@ class DuckDBImpl(DefaultImpl):
         blocked = any(kw.get(key) is not None for key in ("nullable", "type_", "name"))
         if not blocked or self._indexes_blocking_alter(table_name, schema) is None:
             return super().alter_column(table_name, column_name, **kw)
+        existing = self._existing_column(table_name, column_name, schema)
+        if existing is None:
+            return super().alter_column(table_name, column_name, **kw)
+        column_name = existing
         options = {
             key: value
             for key, value in kw.items()
@@ -213,6 +354,17 @@ class DuckDBImpl(DefaultImpl):
             options["new_column_name"] = kw["name"]
         with self._recreate(table_name, schema) as batch:
             batch.alter_column(column_name, **options)
+
+    def _existing_column(
+        self, table_name: str, column_name: str, schema: Optional[str]
+    ) -> Optional[str]:
+        """The catalog's spelling of a column, which DuckDB matches in any case."""
+        inspector = inspect(self.connection)
+        assert inspector is not None
+        for column in inspector.get_columns(table_name, schema=schema):
+            if column["name"].lower() == str(column_name).lower():
+                return column["name"]
+        return None
 
     def _indexes_blocking_alter(
         self, table_name: str, schema: Optional[str]
@@ -273,6 +425,10 @@ class DuckDBImpl(DefaultImpl):
             # SQLAlchemy emits a plain string default as a quoted literal, and
             # DuckDB reflects it that way. Alembic passes the bare string.
             rendered_metadata_default = "'" + metadata_arg.replace("'", "''") + "'"
+        if rendered_inspector_default is not None:
+            rendered_inspector_default = _unescape_text_binds(
+                str(rendered_inspector_default)
+            )
         if rendered_inspector_default == rendered_metadata_default:
             return False
         if None in (rendered_inspector_default, rendered_metadata_default):
@@ -293,8 +449,8 @@ class DuckDBImpl(DefaultImpl):
         inspector_type = inspector_column.type
         metadata_type = metadata_column.type
         if (
-            isinstance(inspector_type, FixedArray)
-            or isinstance(metadata_type, FixedArray)
+            isinstance(_unwrap_type(inspector_type), (FixedArray, sqltypes.ARRAY))
+            or isinstance(_unwrap_type(metadata_type), (FixedArray, sqltypes.ARRAY))
             or (_is_nested(inspector_type) and _is_nested(metadata_type))
         ):
             return self._nested_type_differs(inspector_type, metadata_type)
@@ -308,7 +464,10 @@ class DuckDBImpl(DefaultImpl):
             # TEXT, CHAR(n), NCHAR, VARCHAR(n) and STRING are all VARCHAR in
             # DuckDB, which keeps no length, so they reflect as String().
             return False
-        elif isinstance(inspector_type, DuckDBInteger) or isinstance(
+        same = self._same_scalar_type(inspector_type, metadata_type)
+        if same is not None:
+            return not same
+        if isinstance(inspector_type, DuckDBInteger) or isinstance(
             metadata_type, DuckDBInteger
         ):
             # UInt32 creates a UINTEGER column, which reflects as UInteger.
@@ -325,6 +484,25 @@ class DuckDBImpl(DefaultImpl):
                 compiler.process(metadata_type)
             )
         return super().compare_type(inspector_column, metadata_column)
+
+    def _same_scalar_type(
+        self, inspector_type: Any, metadata_type: Any
+    ) -> Optional[bool]:
+        """Compare the DuckDB names of two types, or None when unsure."""
+        compiler = self.dialect.type_compiler_instance
+        try:
+            names = [
+                _duckdb_type_name(compiler.process(type_))
+                for type_ in (inspector_type, metadata_type)
+            ]
+        except CompileError:
+            return None
+        if names[0] == names[1]:
+            return True
+        # Alembic ignores a scale that only one side declares.
+        if all(name.startswith("decimal(") for name in names):
+            return False
+        return None
 
     def _nested_type_differs(self, inspector_type: Any, metadata_type: Any) -> bool:
         """Compare STRUCT, UNION, MAP and array members with compare_type.
@@ -450,7 +628,9 @@ class DuckDBImpl(DefaultImpl):
             return f"{name}({{{fields}}})"
         if isinstance(type_obj, _SCALAR_DUCKDB_TYPES):
             autogen_context.imports.add("import duckdb_sqlalchemy.datatypes")
-            return f"duckdb_sqlalchemy.datatypes.{type(type_obj).__name__}()"
+            crs = getattr(type_obj, "crs", None)
+            argument = "" if crs is None else repr(crs)
+            return f"duckdb_sqlalchemy.datatypes.{type(type_obj).__name__}({argument})"
         if isinstance(type_obj, sqltypes.ARRAY) and _contains_duckdb_type(
             type_obj.item_type
         ):
@@ -462,9 +642,9 @@ class DuckDBImpl(DefaultImpl):
         return False
 
 
-_CAST_RE = re.compile(r"CAST\((.*) AS ([\w\s(),]+)\)", re.IGNORECASE | re.DOTALL)
+_CAST_RE = re.compile(r"CAST\((.*) AS ([\w\s(),\"]+)\)", re.IGNORECASE | re.DOTALL)
 # DuckDB stores x::VARCHAR as CAST(x AS VARCHAR)
-_SHORT_CAST_RE = re.compile(r"(.*?)\s*::\s*([\w\s(),]+)", re.DOTALL)
+_SHORT_CAST_RE = re.compile(r"(.*?)\s*::\s*([\w\s(),\"]+)", re.DOTALL)
 _STRING_RE = re.compile(r"('(?:[^']|'')*')")
 _BOOLEAN_DEFAULTS = {"t": "true", "true": "true", "f": "false", "false": "false"}
 
@@ -485,8 +665,7 @@ def _normalize_default(
     match = _CAST_RE.fullmatch(value) or _SHORT_CAST_RE.fullmatch(value)
     if match and (
         column_type is None
-        or _normalize_sql_expression(match.group(2)).replace("decimal", "numeric")
-        == _normalize_sql_expression(column_type).replace("decimal", "numeric")
+        or _duckdb_type_name(match.group(2)) == _duckdb_type_name(column_type)
     ):
         # Casting to the column type is redundant at insertion. A cast to a
         # different type can round or truncate first and must remain visible.
@@ -533,6 +712,8 @@ def _is_nested(type_obj: Any) -> bool:
 
 _SCALAR_DUCKDB_TYPES = (
     DuckDBInteger,
+    TimestampS,
+    TimestampMs,
     TimestampNs,
     TimestampTzNs,
     TimeNs,
@@ -572,6 +753,45 @@ def _normalize_index_sql(value: str) -> str:
         else re.sub(r"\s+", "", part.lower())
         for part in parts
     )
+
+
+def _rename_columns_in_sql(sql: str, renames: Dict[str, str]) -> str:
+    """Replace column names in an expression, as DuckDB's RENAME COLUMN does."""
+
+    def replace(match: Any) -> str:
+        quoted, bare = match.groups()
+        name = quoted.replace('""', '"') if quoted is not None else bare
+        if (
+            name is None
+            or name.lower() not in renames
+            # a STRUCT field, or a function
+            or sql[: match.start()].rstrip().endswith(".")
+            or (bare is not None and sql[match.end() :].lstrip().startswith("("))
+        ):
+            return match.group()
+        return '"' + renames[name.lower()].replace('"', '""') + '"'
+
+    return _SQL_TOKEN_RE.sub(replace, sql)
+
+
+def _rename_columns_in_expressions(batch_impl: Any) -> None:
+    """Follow column renames in CHECKs, generated columns and expression indexes."""
+    renames = {
+        name.lower(): column.name
+        for name, column in batch_impl.columns.items()
+        if column.name != name
+    }
+    if not renames:
+        return
+    table = batch_impl.new_table
+    clauses = [getattr(item, "sqltext", None) for item in table.constraints]
+    clauses += [getattr(column.computed, "sqltext", None) for column in table.columns]
+    for index in batch_impl.indexes.values():
+        clauses.extend(index.expressions)
+    for clause in clauses:
+        if isinstance(clause, TextClause):
+            sql = _rename_columns_in_sql(_unescape_text_binds(clause.text), renames)
+            clause.text = _escape_text_binds(sql)
 
 
 def _index_uses_column(index: Dict[str, Any], column_name: str) -> bool:
