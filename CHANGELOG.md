@@ -40,7 +40,7 @@ preserved from the upstream project for historical context.
 
 ### Performance
 
-- Bulk inserts check `Decimal`, list and STRUCT values in less time. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
+- Bulk inserts of list and `Struct` columns use less CPU time, about 12 to 30 percent in local tests with 50,000 rows. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 
 ### Documentation
 
