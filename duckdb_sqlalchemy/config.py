@@ -103,6 +103,27 @@ def apply_config(
 _SESSION_ONLY_KEYS: Set[str] = set()
 
 
+def _has_setting(conn: Any, key: str, value_sql: str) -> bool:
+    """Whether the database already has the value that ``SET`` would store."""
+
+    def read(connection: Any) -> Any:
+        query = f"SELECT current_setting('{key}')"
+        value = connection.execute(query).fetchall()[0][0]
+        return sorted(value) if isinstance(value, list) else value
+
+    # DuckDB rewrites sizes and paths, so let it do the same to this value.
+    with duckdb.connect(":memory:") as scratch:
+        try:
+            scratch.execute(f"SET GLOBAL {key} = {value_sql}")
+            expected = read(scratch)
+        except duckdb.Error:
+            # A setting of an extension that this database has not loaded.
+            query = f"SELECT CAST({value_sql} AS VARCHAR)"
+            expected = scratch.execute(query).fetchall()[0][0]
+            return str(read(conn)).lower() == str(expected).lower()
+    return read(conn) == expected
+
+
 def _apply_locked_config(
     conn: Any,
     ext: Dict[str, ConfigValue],
@@ -112,15 +133,16 @@ def _apply_locked_config(
     """Apply settings and then lock them, once per database.
 
     The lock refuses every later ``SET``, also on other connections to the same
-    database. Settings are therefore set for the whole database, and a
-    connection that finds the lock in place already has them.
+    database. Settings are therefore set for the whole database. A connection
+    that finds the lock in place skips the values the database already has, and
+    DuckDB refuses any other value.
     """
     locked = conn.execute("SELECT current_setting('lock_configuration')").fetchall()
     for k in sorted(ext, key=lambda name: name.lower() == "lock_configuration"):
         key = validate_identifier(k, kind="config key")
         value_sql = _render_config_value(ext[k], processors, string_processor)
         if key.lower() not in _SESSION_ONLY_KEYS:
-            if locked[0][0]:
+            if locked[0][0] and _has_setting(conn, key, value_sql):
                 continue
             try:
                 conn.execute(f"SET GLOBAL {key} = {value_sql}")
