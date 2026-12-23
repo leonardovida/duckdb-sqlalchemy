@@ -253,9 +253,7 @@ def _column_changes_values_on_register(
         dtype = getattr(value, "dtype", None)
         if dtype is not None and _is_unsafe_dtype(dtype):
             return True
-        if len(path) > 1 and (
-            isinstance(value, (Real, Decimal)) or _is_temporal(value)
-        ):
+        if len(path) > 1 and (_is_number_kind(value_kind) or _is_temporal(value)):
             is_temporal = _is_temporal(value)
             if temporal.setdefault(path, is_temporal) is not is_temporal:
                 return True
@@ -270,7 +268,9 @@ def _column_changes_values_on_register(
         if _is_integer(value):
             return nested_text and mixes_numbers(path, "int")
         if isinstance(value, Real):
-            return nested_text and mixes_numbers(path, "float")
+            # float32 next to float is widened, which changes its text.
+            kind = "float" if isinstance(value, float) else "float32"
+            return nested_text and mixes_numbers(path, kind)
         if isinstance(value, datetime.datetime):
             if has_time.setdefault(path, True) is not True:
                 return True
@@ -338,9 +338,14 @@ def _column_changes_values_on_register(
         return not _is_bindable_object(value)
 
     kinds = set(map(type, values))
-    if any(map(_is_temporal_kind, kinds)) and any(
-        issubclass(kind, (Real, Decimal)) for kind in kinds
+    if any(map(_is_temporal_kind, kinds)) and any(map(_is_number_kind, kinds)):
+        return True
+    if (
+        numeric_columns is not None
+        and name not in numeric_columns
+        and len({issubclass(kind, float) for kind in kinds if _is_float_kind(kind)}) > 1
     ):
+        # float32 next to float is widened, so 1.1 becomes 1.100000023841858.
         return True
     # A column of ints and floats infers as DOUBLE, so a text column
     # would store "1.0" where the ordinary path stores "1". Arrow also
@@ -426,6 +431,12 @@ def _is_temporal_kind(kind: type) -> bool:
         issubclass(kind, (datetime.date, datetime.time, datetime.timedelta))
         or kind.__name__ == "datetime64"
     )
+
+
+def _is_number_kind(kind: type) -> bool:
+    # np.bool_ is no Real, but pyarrow 25 crashes the process when it infers a
+    # type from a datetime64 followed by any other NumPy scalar.
+    return issubclass(kind, (Real, Decimal)) or kind.__name__ in ("bool", "bool_")
 
 
 def _is_integer_kind(kind: type) -> bool:

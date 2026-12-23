@@ -131,3 +131,42 @@ def test_precision_check_reads_one_number_per_type(
     values: List[Any], unsafe: bool
 ) -> None:
     assert _bulk_insert._has_unsafe_nested_numeric_coercion(values) is unsafe
+
+
+@pytest.mark.parametrize("rows", [2, 1000])
+@pytest.mark.parametrize("nested", [False, True])
+def test_float32_next_to_float_keeps_its_text(
+    make_engine: EngineFactory, rows: int, nested: bool
+) -> None:
+    values = [0.25, np.float32(1.1)]
+    stored = _insert_pair(make_engine("duckdb://"), values, rows, nested)
+    assert stored == ["0.25", "1.1"]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("other", [np.bool_(True), np.int8(1), np.float32(1.5)])
+def test_datetime64_next_to_other_scalars_does_not_crash(
+    make_engine: EngineFactory, other: Any, nested: bool
+) -> None:
+    # pyarrow ends the process with a segmentation fault on these batches.
+    values = [np.datetime64("2024-02-29T01:02:03"), other]
+    engine = make_engine("duckdb://")
+    small = _insert_pair(engine, values, 2, nested)
+    assert _insert_pair(engine, values, 1000, nested) == small
+    assert small[0] == "2024-02-29 01:02:03"
+
+
+def _insert_pair(engine: Any, values: List[Any], rows: int, nested: bool) -> List[Any]:
+    """Store both values as text, in alternating rows."""
+    type_: Any = ARRAY(String) if nested else String
+    table = Table("t", MetaData(), Column("i", Integer), Column("v", type_))
+    data = [[value] if nested else value for value in values]
+    with engine.connect() as connection:
+        table.drop(connection, checkfirst=True)
+        table.create(connection)
+        connection.execute(
+            table.insert(), [{"i": i, "v": data[i % 2]} for i in range(rows)]
+        )
+        query = sa.select(table.c.v).order_by(table.c.i).limit(2)
+        stored = connection.execute(query).scalars().all()
+    return [value[0] for value in stored] if nested else list(stored)
