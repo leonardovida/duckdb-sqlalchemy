@@ -7,6 +7,7 @@ from typing import Any
 
 import duckdb
 import pytest
+from packaging.version import Version
 from sqlalchemy import exc, func, select, text
 from sqlalchemy.pool import NullPool, QueuePool
 
@@ -39,6 +40,10 @@ def test_filesystem_is_shared_by_every_pooled_connection(
         assert first.scalar(query) == second.scalar(query) == 1
 
 
+@pytest.mark.skipif(
+    Version(duckdb.__version__) < Version("1.5"),
+    reason="Earlier versions accept a second filesystem",
+)
 def test_other_filesystem_for_the_same_protocol_raises(
     make_engine: EngineFactory, tmp_path: Path
 ) -> None:
@@ -55,6 +60,19 @@ def test_other_filesystem_for_the_same_protocol_raises(
     with open_with(first, one), open_with(second, two), open_with(first, one):
         with pytest.raises(exc.DBAPIError, match="already been registered"):
             open_with(first, two)
+
+
+def test_locked_settings_must_match(make_engine: EngineFactory, db_path: Path) -> None:
+    def open_with(**settings: Any) -> Any:
+        config = {"memory_limit": "1GB", "lock_configuration": True, **settings}
+        return make_engine(db_path, connect_args={"config": config}).connect()
+
+    directories = [str(db_path.parent), str(db_path.parent / "sub")]
+    with open_with(allowed_directories=directories):
+        with open_with(allowed_directories=directories[::-1]) as connection:
+            assert connection.scalar(text("SELECT 1")) == 1
+        with pytest.raises(exc.DBAPIError, match="locked"):
+            open_with(allowed_directories=directories[:1])
 
 
 def test_settings_of_one_connection_apply_to_each_connection(
