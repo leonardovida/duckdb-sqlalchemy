@@ -1,5 +1,6 @@
 """The SQLAlchemy dialects for DuckDB and for proxied Quack sessions."""
 
+import os
 import sys
 import time
 import uuid
@@ -111,26 +112,32 @@ _DUCKDB_CONNECTION_EXCEPTIONS: Tuple[type, ...] = tuple(
 )
 
 
-_registered_filesystems: "weakref.WeakSet[Any]" = weakref.WeakSet()
+# The filesystem each open database holds for a protocol.
+_registered_filesystems: "weakref.WeakValueDictionary[Tuple[str, str], Any]" = (
+    weakref.WeakValueDictionary()
+)
 
 
-def _register_filesystem(conn: Any, filesystem: Any) -> None:
+def _register_filesystem(conn: Any, database: str, filesystem: Any) -> None:
     """Register an fsspec filesystem once per database.
 
     Every connection to a file or named ``:memory:`` database shares its
     filesystems, and DuckDB refuses to register a protocol again. A different
     filesystem for the same protocol still raises.
     """
+    if not database.startswith(":memory:"):
+        database = os.path.abspath(database)
+    key = (database, str(getattr(filesystem, "protocol", None)))
     try:
         conn.register_filesystem(filesystem)
     except duckdb.Error as exc:
         if (
             "already been registered" not in str(exc)
-            or filesystem not in _registered_filesystems
+            or _registered_filesystems.get(key) is not filesystem
         ):
             raise
     else:
-        _registered_filesystems.add(filesystem)
+        _registered_filesystems[key] = filesystem
 
 
 def _load_extension(conn: Any, name: str) -> None:
@@ -284,7 +291,7 @@ class Dialect(ReflectionDialect):
                 _load_extension(conn, validate_extension_name(extension))
 
             for filesystem in filesystems:
-                _register_filesystem(conn, filesystem)
+                _register_filesystem(conn, cparams["database"], filesystem)
 
             if ext:
                 apply_config(self, conn, ext)

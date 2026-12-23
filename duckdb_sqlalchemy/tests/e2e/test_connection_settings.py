@@ -39,6 +39,24 @@ def test_filesystem_is_shared_by_every_pooled_connection(
         assert first.scalar(query) == second.scalar(query) == 1
 
 
+def test_other_filesystem_for_the_same_protocol_raises(
+    make_engine: EngineFactory, tmp_path: Path
+) -> None:
+    fsspec = pytest.importorskip("fsspec")
+    kind = type(fsspec.filesystem("memory"))
+    one, two = (kind(skip_instance_cache=True) for _ in range(2))
+    first, second = tmp_path / "1.db", tmp_path / "2.db"
+
+    def open_with(path: Path, filesystem: Any) -> Any:
+        options = {"register_filesystems": [filesystem]}
+        return make_engine(path, connect_args=options).connect()
+
+    # Each filesystem is registered somewhere, but not both in one database.
+    with open_with(first, one), open_with(second, two), open_with(first, one):
+        with pytest.raises(exc.DBAPIError, match="already been registered"):
+            open_with(first, two)
+
+
 def test_settings_of_one_connection_apply_to_each_connection(
     make_engine: EngineFactory, db_path: Path
 ) -> None:
@@ -56,15 +74,14 @@ def test_settings_of_one_connection_apply_to_each_connection(
 def test_settings_of_a_running_database(
     make_engine: EngineFactory, tmp_path: Path
 ) -> None:
-    allowed = str(tmp_path)
     engine = make_engine(
         "duckdb:///:memory:settings",
-        connect_args={"config": {"allowed_directories": [allowed]}},
+        connect_args={"config": {"allowed_directories": [str(tmp_path)]}},
     )
     with engine.connect() as first, engine.connect() as second:
         for connection in (first, second):
             directories = _setting(connection, "allowed_directories")
-            assert any(d.rstrip("/\\") == allowed.rstrip("/\\") for d in directories)
+            assert tmp_path in map(Path, directories)
 
 
 def test_invalid_setting_still_raises(make_engine: EngineFactory) -> None:
