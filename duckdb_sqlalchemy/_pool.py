@@ -42,7 +42,7 @@ def _pool_override_from_url(url: SAURL) -> Optional[str]:
     elif "pool" in url.query:
         value = url.query.get("pool")
     if value is None:
-        value = os.getenv("DUCKDB_SQLALCHEMY_POOL")
+        value = os.getenv("DUCKDB_SQLALCHEMY_POOL") or None
     if isinstance(value, (list, tuple)):
         value = value[0] if value else None
     if value is None:

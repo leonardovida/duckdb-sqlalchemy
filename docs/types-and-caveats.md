@@ -25,7 +25,7 @@ SQLAlchemy dialects.
 | --- | --- | --- |
 | `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UTinyInteger`, `USmallInteger`, `UInteger`, `UBigInteger` | UTINYINT, USMALLINT, UINTEGER, UBIGINT | Unsigned integers |
 | `TinyInteger` | TINYINT | Signed 1-byte integer |
-| `HugeInteger`, `UHugeInteger`, `VarInt` | HUGEINT, UHUGEINT, BIGNUM / VARINT | 128-bit and variable-length integers |
+| `HugeInteger`, `UHugeInteger`, `VarInt` | HUGEINT, UHUGEINT, BIGNUM / VARINT | 128-bit and variable-length integers. `VarInt` accepts and returns Python `int` values of any size |
 | `TimestampS`, `TimestampMs` | TIMESTAMP_S, TIMESTAMP_MS | Timestamps cut to seconds or milliseconds |
 | `TimestampNs`, `TimeNs` | TIMESTAMP_NS, TIME_NS | Nanosecond-precision timestamps and times |
 | `TimestampTzNs` | TIMESTAMPTZ_NS | Nanosecond-precision timestamps with time zone (DuckDB 2.0+) |

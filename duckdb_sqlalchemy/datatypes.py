@@ -47,10 +47,9 @@ def _process_decimal_bind(value: Any, _decimal: type = _Decimal) -> Any:
     # ``1.00000``), so rewrite such values without an exponent first.
     if type(value) is int:
         return value
-    if isinstance(value, _decimal) and value.is_finite():
-        exponent = value.as_tuple().exponent
-        if isinstance(exponent, int) and exponent > 0:
-            return _decimal(format(value, "f"))
+    # str() writes exactly these values with "E+" and is faster than as_tuple().
+    if isinstance(value, _decimal) and "E+" in str(value):
+        return _decimal(format(value, "f"))
     return value
 
 

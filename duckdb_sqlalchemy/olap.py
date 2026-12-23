@@ -420,6 +420,8 @@ def table_function(
         function_name = kwargs.pop("name", None)
     if not isinstance(function_name, str):
         raise TypeError("table_function() requires a string function name")
+    if isinstance(columns, str):
+        raise TypeError(f"columns must be a list of names, for example [{columns!r}]")
     if isinstance(columns, Mapping):
         # A mapping is DuckDB's own ``columns`` name -> type parameter (read_csv,
         # read_json, ...); its keys also name the SQLAlchemy output columns.

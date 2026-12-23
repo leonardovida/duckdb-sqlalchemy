@@ -176,6 +176,10 @@ def _column_changes_values_on_register(
     # Arrow merges the keys of all mappings in a field into one STRUCT type,
     # which adds NULL members and reorders keys. Declared fields do the same.
     undeclared_keys: dict[tuple[Any, ...], Optional[tuple[Any, ...]]] = {}
+    # The last type seen per field. Another value of a type in _UNIFORM_KINDS
+    # cannot change the answer.
+    last_kinds: dict[tuple[Any, ...], type] = {}
+    last_decimals: dict[tuple[Any, ...], Decimal] = {}
 
     def mixes_numbers(path: tuple[Any, ...], kind: str) -> bool:
         kinds = number_kinds.setdefault(path, set())
@@ -185,6 +189,11 @@ def _column_changes_values_on_register(
     def visit(value: Any, path: tuple[Any, ...], preserve_decimal_text: bool) -> bool:
         if value is None:
             return False
+        value_kind = type(value)
+        if value_kind in _UNIFORM_KINDS:
+            if last_kinds.get(path) is value_kind:
+                return False
+            last_kinds[path] = value_kind
         if isinstance(value, (str, bytes, bytearray, memoryview)):
             is_binary = not isinstance(value, str)
             return binary.setdefault(path, is_binary) != is_binary
@@ -218,10 +227,17 @@ def _column_changes_values_on_register(
             # values (1.2 becomes "1.200", or an integer 1 becomes "1.00").
             if preserve_decimal_text:
                 return True
+            integer_digits, scale = decimals.get(path, (0, 0))
+            last = last_decimals.get(path)
+            if last is not None and value.same_quantum(last):
+                # The same exponent, so only the integer digits can grow.
+                integer_digits = max(integer_digits, value.adjusted() + 1)
+                decimals[path] = (integer_digits, scale)
+                return integer_digits + scale > _MAX_DECIMAL_DIGITS
             shape = _decimal_shape(value)
             if shape is None:
                 return True
-            integer_digits, scale = decimals.get(path, (0, 0))
+            last_decimals[path] = value
             integer_digits = max(integer_digits, shape[0])
             scale = max(scale, shape[1])
             decimals[path] = (integer_digits, scale)
@@ -256,9 +272,10 @@ def _column_changes_values_on_register(
         elif dtype is not None:
             return dtype.kind == "m"
         if isinstance(value, (list, tuple)) or getattr(value, "ndim", 0) > 0:
-            return any(
-                visit(item, (*path, None), preserve_decimal_text) for item in value
-            )
+            item_path = (*path, None)
+            by_kind = {type(item): item for item in value}
+            items = by_kind.values() if by_kind.keys() <= _UNIFORM_KINDS else value
+            return any(visit(item, item_path, preserve_decimal_text) for item in items)
         return False
 
     kinds = set(map(type, values))
@@ -327,6 +344,7 @@ def _changes_values_on_register(
 
 
 _PLAIN_KINDS = frozenset({type(None), str, bool, bytes, float, int, datetime.date})
+_UNIFORM_KINDS = _PLAIN_KINDS
 _NAIVE_OR_AWARE_KINDS = frozenset({type(None), datetime.datetime})
 
 

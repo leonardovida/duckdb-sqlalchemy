@@ -63,6 +63,14 @@ the ordinary path when:
   naive with time-zone-aware datetimes
 - a column, LIST item or STRUCT field mixes binary values with strings,
   because the registered Arrow value can change UTF-8 text or backslashes
+- a column, LIST item or STRUCT field mixes dates, datetimes or times with
+  numbers, which Arrow reads as an offset from 1970
+- a column without declared STRUCT fields, such as `Variant` or `String`, holds
+  dictionaries whose keys or key order differ between rows. With only pandas,
+  any dictionary in such a column has this effect
+- only pandas can hold the batch and the dictionaries of a `Struct` column do
+  not all have the same keys in the same order, or one LIST item or STRUCT field
+  holds several kinds of values
 - a value is a `timedelta`, a `time` with a time zone, a non-finite `Decimal`,
   or a `Decimal` that needs more than 38 digits
 - STRUCT keys in one column differ only in case
