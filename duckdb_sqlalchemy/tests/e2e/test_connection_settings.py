@@ -100,6 +100,20 @@ def test_lock_configuration_is_applied_after_other_settings(
             connection.execute(text("SET threads = 1"))
 
 
+def test_lock_configuration_keeps_a_search_path_on_each_connection(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    with duckdb.connect(str(db_path)) as setup:
+        setup.execute("CREATE SCHEMA sales")
+    engine = make_engine(
+        f"duckdb:///{db_path.as_posix()}?lock_configuration=true&search_path=sales"
+    )
+    with engine.connect() as first, engine.connect() as second:
+        for connection in (first, second):
+            assert _setting(connection, "search_path") == "sales"
+            assert _setting(connection, "lock_configuration") is True
+
+
 def test_missing_extension_is_not_installed_when_autoinstall_is_off(
     make_engine: EngineFactory, tmp_path: Path
 ) -> None:

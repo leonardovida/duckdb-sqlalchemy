@@ -90,21 +90,45 @@ def apply_config(
 ) -> None:
     processors = _build_literal_processors(dialect)
     string_processor = String().literal_processor(dialect=dialect)
-    # Locking the configuration refuses every later SET, so it goes last. When
-    # another connection of this database already locked it, that connection
-    # applied the database-wide settings too.
-    lock = {k: v for k, v in ext.items() if k.lower() == "lock_configuration"}
-    ext = {**{k: v for k, v in ext.items() if k not in lock}, **lock}
-    if lock:
-        locked, shared = conn.execute(
-            "SELECT current_setting('lock_configuration'), "
-            "list(lower(name)) FILTER (scope = 'GLOBAL') FROM duckdb_settings()"
-        ).fetchall()[0]
-        if locked:
-            ext = {k: v for k, v in ext.items() if k.lower() not in shared}
+    if any(key.lower() == "lock_configuration" for key in ext):
+        _apply_locked_config(conn, ext, processors, string_processor)
+        return
     for k, v in ext.items():
         key = validate_identifier(k, kind="config key")
         value_sql = _render_config_value(v, processors, string_processor)
+        conn.execute(f"SET {key} = {value_sql}")
+
+
+# Settings that DuckDB refused to set for the whole database.
+_SESSION_ONLY_KEYS: Set[str] = set()
+
+
+def _apply_locked_config(
+    conn: Any,
+    ext: Dict[str, ConfigValue],
+    processors: Dict[type, Any],
+    string_processor: Any,
+) -> None:
+    """Apply settings and then lock them, once per database.
+
+    The lock refuses every later ``SET``, also on other connections to the same
+    database. Settings are therefore set for the whole database, and a
+    connection that finds the lock in place already has them.
+    """
+    locked = conn.execute("SELECT current_setting('lock_configuration')").fetchall()
+    for k in sorted(ext, key=lambda name: name.lower() == "lock_configuration"):
+        key = validate_identifier(k, kind="config key")
+        value_sql = _render_config_value(ext[k], processors, string_processor)
+        if key.lower() not in _SESSION_ONLY_KEYS:
+            if locked[0][0]:
+                continue
+            try:
+                conn.execute(f"SET GLOBAL {key} = {value_sql}")
+                continue
+            except duckdb.Error as exc:
+                if "global" not in str(exc).lower():
+                    raise
+                _SESSION_ONLY_KEYS.add(key.lower())
         conn.execute(f"SET {key} = {value_sql}")
 
 
