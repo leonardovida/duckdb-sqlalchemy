@@ -16,6 +16,13 @@ preserved from the upstream project for historical context.
 
 ### Bug Fixes
 
+- Table reflection works on SQLAlchemy 2.0.29 to 2.0.44. `Inspector.get_columns()`, `autoload_with` and `MetaData.reflect()` raised `TypeError` about an unexpected `collation` argument. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- NumPy scalars such as `np.int64(1)` and `np.float32(1.5)` work as parameters, also inside lists and dictionaries. They raised an error in statements with fewer than 1,000 rows. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- INSERT statements with 1,000 rows or more no longer store unsupported objects as text, such as `Color.red` for an `enum.Enum` member, or a NumPy number in a list as `np.float32(1.1)`. The former raise the same error as smaller batches. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- INSERT statements with 1,000 rows or more that mix NumPy datetimes with `np.bool_` values no longer end the process with a segmentation fault in `pyarrow`. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- Alembic migrations render the items of array columns correctly. `postgresql.ARRAY` columns and ENUM labels with characters such as `+`, `|` or `[` produced code that did not run. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- `copy_from_rows(comment="#")` keeps text that contains the comment character. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- Views in `information_schema` and `pg_catalog` can be reflected by name. `has_table()` found them while `get_columns()` raised `NoSuchTableError`. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
 - INSERT statements with 1,000 rows or more store the same values as smaller ones for columns that mix dates or times with numbers and for dictionaries in `Variant`, `String` and untyped columns. Numbers next to dates were stored as dates in 1970, and dictionaries with different keys were merged and padded with NULL. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 - Large batches of lists that mix booleans and integers, and `Struct` rows with a varying key order when only pandas is installed, no longer fail. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 - `VarInt` columns return `int` values instead of strings and accept integers beyond 128 bits. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
@@ -40,6 +47,7 @@ preserved from the upstream project for historical context.
 
 ### Performance
 
+- Bulk inserts of long numeric lists, such as embedding vectors, use about 80 percent less CPU time in a local test with 2,000 rows of 256 numbers. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
 - Bulk inserts of list and `Struct` columns use less CPU time, about 12 to 30 percent in local tests with 50,000 rows. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 
 ### Documentation

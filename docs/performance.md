@@ -73,6 +73,11 @@ the ordinary path when:
   holds several kinds of values
 - a value is a `timedelta`, a `time` with a time zone, a non-finite `Decimal`,
   or a `Decimal` that needs more than 38 digits
+- a value is a NumPy `timedelta64`, `float16` or `datetime64` with a unit of
+  days or longer. With only pandas, any NumPy scalar inside a list or dictionary
+  has this effect
+- a value has a type DuckDB cannot bind, such as a plain `enum.Enum` member or a
+  `pathlib.Path`. The insert then raises the same error as a small batch
 - STRUCT keys in one column differ only in case
 - only pandas can hold the batch and it contains NaN, because DuckDB's pandas
   scan treats NaN as NULL while ordinary bindings preserve NaN

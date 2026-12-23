@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from inspect import signature
 from types import SimpleNamespace
 from typing import (
     TYPE_CHECKING,
@@ -59,6 +60,10 @@ if TYPE_CHECKING:
 
 _NAMED_TYPE_LOADER_ARGUMENT = SQLALCHEMY_VERSION >= Version("2.1.0b1")
 _EMPTY_NAMED_TYPE_LOADER = SimpleNamespace(enums={}, domains={})
+_REFLECT_TYPE_TAKES_COLLATION = (
+    hasattr(PGDialect, "_reflect_type")
+    and "collation" in signature(PGDialect._reflect_type).parameters
+)
 
 
 class DuckDBInspector(PGInspector):
@@ -226,6 +231,11 @@ def _column_collation(table_sql: str, column_name: str) -> Optional[str]:
         if match.group(1):
             return match.group(1)
     return None
+
+
+def _is_system_schema(schema: Optional[str]) -> bool:
+    name = (schema or "").rpartition(".")[2].strip('"').lower()
+    return name in ("information_schema", "pg_catalog")
 
 
 class ReflectionDialect(PGDialect_psycopg2):
@@ -548,6 +558,7 @@ class ReflectionDialect(PGDialect_psycopg2):
         suffix: str = "",
         *,
         include_temporary: bool = False,
+        include_system: bool = False,
     ) -> Tuple[Any, Dict[str, Any]]:
         params: Dict[str, Any] = {}
         names = None if filter_names is None else list(filter_names)
@@ -565,10 +576,12 @@ class ReflectionDialect(PGDialect_psycopg2):
         sql = f"""
             SELECT {columns}
             FROM {relation}
-            WHERE schema_name <> 'pg_catalog'
+            WHERE TRUE
             """
-        if include_internal_filter:
-            sql += "AND internal = false\n"
+        if not include_system:
+            sql += "AND schema_name <> 'pg_catalog'\n"
+            if include_internal_filter:
+                sql += "AND internal = false\n"
         # Listing without a schema covers the current schema only; looking up
         # named relations without a schema follows DuckDB's name resolution,
         # which the caller applies with _visible_duckdb_relation_rows.
@@ -680,6 +693,8 @@ class ReflectionDialect(PGDialect_psycopg2):
             schema=schema,
             filter_names=filter_names,
             include_internal_filter=True,
+            include_system=_is_system_schema(schema)
+            or any(_is_system_schema(name) for _, name in (relations or {}).values()),
             suffix="ORDER BY table_name, column_index",
         )
         result = connection.execute(stmt, params).mappings()
@@ -735,6 +750,8 @@ class ReflectionDialect(PGDialect_psycopg2):
             # include that catalog before applying the requested scope.
             filter_names=filter_names,
             include_internal_filter=True,
+            # Listings hide system views, but a named one can be reflected.
+            include_system=bool(filter_names) and _is_system_schema(schema),
             include_temporary=(
                 schema is None
                 and filter_names is None
@@ -1052,19 +1069,17 @@ class ReflectionDialect(PGDialect_psycopg2):
     ) -> Any:
         reflect_type = getattr(super(), "_reflect_type", None)
         if reflect_type is not None:
+            # SQLAlchemy added the required collation argument during 2.0.
+            options = {"collation": None} if _REFLECT_TYPE_TAKES_COLLATION else {}
             if _NAMED_TYPE_LOADER_ARGUMENT:
                 return reflect_type(
                     format_type,
                     _EMPTY_NAMED_TYPE_LOADER,
                     type_description=type_description,
-                    collation=None,
+                    **options,
                 )
             return reflect_type(
-                format_type,
-                {},
-                {},
-                type_description=type_description,
-                collation=None,
+                format_type, {}, {}, type_description=type_description, **options
             )
 
         if format_type is None:

@@ -364,3 +364,21 @@ def test_domains_are_empty(make_engine: EngineFactory) -> None:
     with engine.connect() as connection:
         assert sa.inspect(connection).get_domains() == []
         assert connection.scalar(text("SELECT 1")) == 1
+
+
+@pytest.mark.parametrize("schema", ["information_schema", "system.information_schema"])
+def test_named_system_views_reflect(make_engine: EngineFactory, schema: str) -> None:
+    engine = make_engine("duckdb://")
+    inspector = sa.inspect(engine)
+    assert inspector.has_table("tables", schema=schema)
+    names = [column["name"] for column in inspector.get_columns("tables", schema)]
+    assert "table_name" in names
+    table = Table("tables", MetaData(), schema=schema, autoload_with=engine)
+    assert table.c.keys() == names
+    with engine.connect() as connection:
+        connection.exec_driver_sql("CREATE TABLE mine (i INTEGER)")
+        assert connection.scalars(sa.select(table.c.table_name)).all() == ["mine"]
+    # Listings still hide system views, as do lookups without a schema.
+    assert inspector.get_view_names(schema=schema) == []
+    with pytest.raises(sa.exc.NoSuchTableError):
+        inspector.get_columns("tables")

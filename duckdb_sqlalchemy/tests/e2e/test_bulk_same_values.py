@@ -198,3 +198,16 @@ def test_insert_from_arrow_leaves_nothing_after_rollback(
         insert_from_arrow(connection, table, data)
         connection.commit()
         assert connection.scalar(count) == 2
+
+
+def test_copy_from_rows_keeps_text_with_the_comment_character(
+    make_engine: EngineFactory,
+) -> None:
+    engine = make_engine("duckdb://")
+    table = Table("t", MetaData(), Column("i", Integer), Column("v", String))
+    rows = [(1, "#x"), (2, "y#z"), (3, None), (4, ""), (5, "plain")]
+    with engine.connect() as connection:
+        table.create(connection)
+        copy_from_rows(connection, table, rows, comment="#")
+        query = sa.select(table).order_by(table.c.i)
+        assert connection.execute(query).all() == rows

@@ -632,14 +632,26 @@ class DuckDBImpl(DefaultImpl):
             crs = getattr(type_obj, "crs", None)
             argument = "" if crs is None else repr(crs)
             return f"duckdb_sqlalchemy.datatypes.{type(type_obj).__name__}({argument})"
-        if isinstance(type_obj, sqltypes.ARRAY) and _contains_duckdb_type(
-            type_obj.item_type
-        ):
+        if isinstance(type_obj, sqltypes.ARRAY):
+            # Alembic finds the item type with an unescaped regular expression,
+            # which fails for ENUM labels such as "a+b" or "a[]", and prints
+            # the items of postgresql.ARRAY without a module.
+            module = type(type_obj).__module__
+            if module.startswith("sqlalchemy.dialects.postgresql"):
+                name = "postgresql.ARRAY"
+            elif module.startswith(("sqlalchemy.", "duckdb_sqlalchemy.")) or (
+                _contains_duckdb_type(type_obj.item_type)
+            ):
+                name = f"{autogen_context.opts['sqlalchemy_module_prefix'] or ''}ARRAY"
+            else:
+                return False
             item = _repr_type(type_obj.item_type, autogen_context)
-            dimensions = (
-                f", dimensions={type_obj.dimensions}" if type_obj.dimensions else ""
+            options = "".join(
+                f", {option}={getattr(type_obj, option)!r}"
+                for option in ("as_tuple", "dimensions", "zero_indexes")
+                if getattr(type_obj, option)
             )
-            return f"sa.ARRAY({item}{dimensions})"
+            return f"{name}({item}{options})"
         return False
 
 
