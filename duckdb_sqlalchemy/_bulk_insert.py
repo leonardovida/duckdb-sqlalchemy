@@ -3,6 +3,8 @@ from __future__ import annotations
 import datetime
 import importlib.util
 import math
+import sys
+import uuid
 from collections.abc import Mapping
 from decimal import Decimal
 from functools import lru_cache
@@ -60,6 +62,34 @@ def _has_unsafe_numeric_coercion(
     return False
 
 
+def _distinct_items(values: Any) -> Iterable[Any]:
+    """One item per type if the type alone decides how ``values`` are stored.
+
+    Checking every number of a long vector takes longer than inserting it.
+    """
+    if getattr(getattr(values, "dtype", None), "kind", "O") in "biuf":
+        # A typed array has one kind of item in its last dimension.
+        return values[:1] if len(values) else ()
+    by_kind = {type(item): item for item in values}
+    if all(
+        kind in _UNIFORM_KINDS
+        or getattr(getattr(item, "dtype", None), "kind", "O") in "biuf"
+        and getattr(item, "ndim", 0) == 0
+        for kind, item in by_kind.items()
+    ):
+        return by_kind.values()
+    return values
+
+
+def _largest_integers(values: Any) -> Iterable[Any]:
+    """The integers that decide whether a float type can hold ``values``."""
+    dtype = getattr(values, "dtype", None)
+    if dtype is not None and dtype.kind in "iu":
+        return (int(values.min()), int(values.max())) if values.size else ()
+    integers = [value for value in values if _is_integer(value)]
+    return (min(integers), max(integers)) if integers else ()
+
+
 def _has_unsafe_nested_numeric_coercion(values: Iterable[Any]) -> bool:
     """Track precision per nested field (list elements share one field)."""
     integers: dict[tuple[Any, ...], int] = {}
@@ -72,7 +102,15 @@ def _has_unsafe_nested_numeric_coercion(values: Iterable[Any]) -> bool:
             not isinstance(value, (str, bytes, bytearray, memoryview))
             and getattr(value, "ndim", 0) > 0
         ):
-            return any(visit(item, (*path, None)) for item in value)
+            item_path = (*path, None)
+            items = _distinct_items(value)
+            if items is not value:
+                if getattr(value, "ndim", 1) > 1:
+                    item_path = (*path, *(None,) * value.ndim)
+                    items = value.reshape(-1)[:1]
+                if any(_is_integer(item) for item in items):
+                    items = (*items, *_largest_integers(value))
+            return any(visit(item, item_path) for item in items)
         if isinstance(value, bool):
             return False
         if isinstance(value, Integral):
@@ -91,6 +129,18 @@ def _is_temporal(value: Any) -> bool:
         isinstance(value, (datetime.date, datetime.time, datetime.timedelta))
         or getattr(getattr(value, "dtype", None), "kind", None) == "M"
     )
+
+
+def _is_bindable_object(value: Any) -> bool:
+    """Whether DuckDB binds ``value``, which is no builtin scalar or container.
+
+    pandas stores any other object as its text, such as an enum member as
+    "Color.red" or an instance as "<Item object at 0x...>".
+    """
+    if isinstance(value, uuid.UUID) or hasattr(value, "dtype"):
+        return True
+    pd = sys.modules.get("pandas")
+    return pd is not None and value is pd.NA
 
 
 def _declared(path: tuple[Any, ...], struct_paths: StructPaths) -> bool:
@@ -126,6 +176,9 @@ def _pandas_changes_nested_values(
             return any(visit(item, (*path, None)) for item in value)
         if not path or getattr(value, "ndim", 0) > 0:
             return False
+        if hasattr(value, "dtype"):
+            # A NumPy scalar becomes its repr, such as "np.float32(1.1)".
+            return True
         kind = type(value)
         if kind is int:
             kind = float
@@ -197,6 +250,9 @@ def _column_changes_values_on_register(
         if isinstance(value, (str, bytes, bytearray, memoryview)):
             is_binary = not isinstance(value, str)
             return binary.setdefault(path, is_binary) != is_binary
+        dtype = getattr(value, "dtype", None)
+        if dtype is not None and _is_unsafe_dtype(dtype):
+            return True
         if len(path) > 1 and (
             isinstance(value, (Real, Decimal)) or _is_temporal(value)
         ):
@@ -206,6 +262,11 @@ def _column_changes_values_on_register(
         nested_text = check_nested_numbers and len(path) > 1
         if isinstance(value, bool):
             return nested_text and mixes_numbers(path, "bool")
+        if isinstance(value, Real) and not (
+            isinstance(value, (int, float)) or hasattr(value, "dtype")
+        ):
+            # A Fraction, which DuckDB cannot bind and pandas stores as text.
+            return True
         if _is_integer(value):
             return nested_text and mixes_numbers(path, "int")
         if isinstance(value, Real):
@@ -259,10 +320,7 @@ def _column_changes_values_on_register(
                 if visit(item, (*path, key), preserve_decimal_text):
                     return True
             return False
-        dtype = getattr(value, "dtype", None)
         if dtype is not None and getattr(value, "ndim", 0) > 0:
-            if dtype.kind == "m":
-                return True
             if dtype.kind != "O":
                 if check_nested_numbers and dtype.kind in "biuf" and value.size:
                     leaf = (*path, *(None,) * value.ndim)
@@ -270,13 +328,14 @@ def _column_changes_values_on_register(
                     return mixes_numbers(leaf, kind)
                 return False
         elif dtype is not None:
-            return dtype.kind == "m"
+            return False
         if isinstance(value, (list, tuple)) or getattr(value, "ndim", 0) > 0:
             item_path = (*path, None)
-            by_kind = {type(item): item for item in value}
-            items = by_kind.values() if by_kind.keys() <= _UNIFORM_KINDS else value
-            return any(visit(item, item_path, preserve_decimal_text) for item in items)
-        return False
+            return any(
+                visit(item, item_path, preserve_decimal_text)
+                for item in _distinct_items(value)
+            )
+        return not _is_bindable_object(value)
 
     kinds = set(map(type, values))
     if any(map(_is_temporal_kind, kinds)) and any(
@@ -341,6 +400,20 @@ def _changes_values_on_register(
         ):
             return True
     return False
+
+
+# timedelta64 loses its days, a date in datetime64 gains a time of day and
+# DuckDB cannot scan float16.
+_UNSAFE_DTYPES = (
+    "timedelta64",
+    "float16",
+    *(f"datetime64[{unit}]" for unit in "YMWD"),
+)
+
+
+@lru_cache(maxsize=64)
+def _is_unsafe_dtype(dtype: Any) -> bool:
+    return str(dtype).startswith(_UNSAFE_DTYPES)
 
 
 _PLAIN_KINDS = frozenset({type(None), str, bool, bytes, float, int, datetime.date})

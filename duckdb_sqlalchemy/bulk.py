@@ -746,6 +746,10 @@ def copy_from_rows(
     if sys.version_info < (3, 11) and copy_options["new_line"] != "\\r\\n":
         writer_options["quoting"] = csv.QUOTE_ALL
 
+    if copy_options.get("comment"):
+        # DuckDB drops text after an unquoted comment character.
+        writer_options["quoting"] = csv.QUOTE_ALL
+
     null_marker = _resolve_null_marker(
         copy_options, quote_all=writer_options.get("quoting") == csv.QUOTE_ALL
     )

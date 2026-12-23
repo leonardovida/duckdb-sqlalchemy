@@ -18,6 +18,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **Unsupported objects in large INSERTs**. Batches of 1,000 rows or more raise `NotSupportedError` for values DuckDB cannot bind, such as plain `enum.Enum` members, `pathlib.Path`, `Fraction` and `ipaddress` objects, as smaller batches always did. They were stored as text such as `Color.red` or `<Item object at 0x...>` before. Pass `member.value` or `str(value)`, or declare the column with `Enum`, and check text columns that were loaded this way. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
+- **System views**. `Inspector.get_columns()` and `autoload_with` accept a view in `information_schema` or `pg_catalog` when its schema is given. They raised `NoSuchTableError`. Listings still leave these views out. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
 - **`VarInt` values**. `VarInt` columns return Python `int` values instead of strings. Remove `int()` conversions if they check for `str`, and update comparisons with strings. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 - **`copy_from_rows()` text columns**. Booleans are written as `true` and `false`, and time-zone-aware datetimes keep their offset, as with an INSERT. Code that reads `True` or a timestamp without an offset from a text column must accept the new spelling. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
 - **`ARRAY(FixedArray(...))` results**. Without `dimensions=1`, such columns return a list of the stored arrays, for example `[["ab", "cd"]]`. Text items were split into characters before. Remove code that joined them again. [#268](https://github.com/leonardovida/duckdb-sqlalchemy/pull/268)
