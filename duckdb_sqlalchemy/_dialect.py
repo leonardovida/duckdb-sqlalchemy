@@ -4,6 +4,7 @@ import sys
 import time
 import uuid
 import warnings
+import weakref
 from functools import partial
 from typing import (
     TYPE_CHECKING,
@@ -23,7 +24,7 @@ import sqlalchemy
 from sqlalchemy import event, pool, util
 from sqlalchemy import schema as sa_schema
 from sqlalchemy import types as sqltypes
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import INTERVAL, UUID
 from sqlalchemy.dialects.postgresql.base import PGDialect
 from sqlalchemy.engine.default import DefaultDialect
 from sqlalchemy.engine.url import URL as SAURL
@@ -37,11 +38,16 @@ from ._bulk_insert import (
 from ._bulk_insert import pandas_rows_to_analyze as _pandas_rows_to_analyze
 from ._compiler import (
     DuckDBCompiler,
+    DuckDBDate,
+    DuckDBDateTime,
     DuckDBFloat,
+    DuckDBInterval,
     DuckDBJSONIndex,
     DuckDBJSONPath,
+    DuckDBLargeBinary,
     DuckDBNullType,
     DuckDBNumeric,
+    DuckDBTime,
 )
 from ._connect import _prepare_connection_params, _redacted_connect_error
 from ._dbapi import DBAPI, ConnectionWrapper, _is_no_active_transaction_rollback
@@ -75,7 +81,7 @@ from ._supports import (
 from ._validation import validate_extension_name
 from ._version import __version__
 from .capabilities import get_capabilities
-from .config import apply_config
+from .config import apply_config, set_only_config
 from .datatypes import (
     DuckDBArray,
     DuckDBInteger,
@@ -85,6 +91,9 @@ from .datatypes import (
 )
 from .datatypes import Union as UnionType
 from .motherduck import split_database_and_url_config
+
+if TYPE_CHECKING or SQLALCHEMY_2:
+    from ._compiler import DuckDBUuid
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import Connection
@@ -100,6 +109,42 @@ _DUCKDB_CONNECTION_EXCEPTIONS: Tuple[type, ...] = tuple(
     for cls in (getattr(duckdb, "ConnectionException", None),)
     if isinstance(cls, type)
 )
+
+
+_registered_filesystems: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+
+def _register_filesystem(conn: Any, filesystem: Any) -> None:
+    """Register an fsspec filesystem once per database.
+
+    Every connection to a file or named ``:memory:`` database shares its
+    filesystems, and DuckDB refuses to register a protocol again. A different
+    filesystem for the same protocol still raises.
+    """
+    try:
+        conn.register_filesystem(filesystem)
+    except duckdb.Error as exc:
+        if (
+            "already been registered" not in str(exc)
+            or filesystem not in _registered_filesystems
+        ):
+            raise
+    else:
+        _registered_filesystems.add(filesystem)
+
+
+def _load_extension(conn: Any, name: str) -> None:
+    """Load an extension, installing it first as DuckDB's autoloading does."""
+    try:
+        conn.execute(f"LOAD {name}")
+    except duckdb.IOException as exc:
+        if "INSTALL" not in str(exc):
+            raise
+        install = "SELECT current_setting('autoinstall_known_extensions')"
+        if not conn.execute(install).fetchall()[0][0]:
+            raise
+        conn.execute(f"INSTALL {name}")
+        conn.execute(f"LOAD {name}")
 
 
 class Dialect(ReflectionDialect):
@@ -148,6 +193,12 @@ class Dialect(ReflectionDialect):
             sqltypes.Numeric: DuckDBNumeric,
             sqltypes.Float: DuckDBFloat,
             sqltypes.Integer: DuckDBInteger,
+            sqltypes.Date: DuckDBDate,
+            sqltypes.DateTime: DuckDBDateTime,
+            sqltypes.Time: DuckDBTime,
+            sqltypes.Interval: DuckDBInterval,
+            INTERVAL: DuckDBInterval,
+            sqltypes.LargeBinary: DuckDBLargeBinary,
             sqltypes.ARRAY: DuckDBArray,
             sqltypes.Enum: DuckDBENUM,
             sqltypes.JSON: sqltypes.JSON,
@@ -158,6 +209,8 @@ class Dialect(ReflectionDialect):
             UUID: UUID,
         },
     )
+    if SQLALCHEMY_2:
+        colspecs[sqltypes.Uuid] = DuckDBUuid
     statement_compiler = DuckDBCompiler
     ddl_compiler = DuckDBDDLCompiler
 
@@ -211,7 +264,15 @@ class Dialect(ReflectionDialect):
         filesystems = cparams.pop("register_filesystems", [])
 
         try:
-            conn = duckdb.connect(*cargs, **cparams)
+            try:
+                conn = duckdb.connect(*cargs, **cparams)
+            except duckdb.InvalidInputException as exc:
+                late = set_only_config(exc, config)
+                if not late:
+                    raise
+                late |= {k for k in config if k.lower() == "lock_configuration"}
+                ext.update({key: config.pop(key) for key in late})
+                conn = duckdb.connect(*cargs, **cparams)
         except TypeError as exc:
             raise _redacted_connect_error(exc, cparams) from None
         except duckdb.Error as exc:
@@ -220,10 +281,10 @@ class Dialect(ReflectionDialect):
 
         try:
             for extension in preload_extensions:
-                conn.execute(f"LOAD {validate_extension_name(extension)}")
+                _load_extension(conn, validate_extension_name(extension))
 
             for filesystem in filesystems:
-                conn.register_filesystem(filesystem)
+                _register_filesystem(conn, filesystem)
 
             if ext:
                 apply_config(self, conn, ext)

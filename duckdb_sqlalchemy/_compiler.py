@@ -1,19 +1,22 @@
 """Statement compiler and the column types whose SQL or values differ from PostgreSQL."""
 
+import datetime
 import decimal
 import json
-from typing import Any, List, Optional, Set, Tuple
+import math
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, Set, Tuple
 
 from packaging.version import Version
 from sqlalchemy import types as sqltypes
 from sqlalchemy import util
+from sqlalchemy.dialects.postgresql import INTERVAL
 from sqlalchemy.dialects.postgresql.base import PGCompiler
 from sqlalchemy.exc import CompileError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.elements import BindParameter, Cast, ColumnClause
 from sqlalchemy.sql.selectable import CompoundSelect, Select, TableClause, TableSample
 
-from ._supports import SQLALCHEMY_VERSION, processors
+from ._supports import SQLALCHEMY_2, SQLALCHEMY_VERSION, processors
 from .datatypes import DuckDBInteger, _process_decimal_bind
 
 
@@ -151,6 +154,26 @@ class DuckDBCompiler(PGCompiler):
             self.process(binary.left, **kw),
             self.process(binary.right, **kw),
         )
+
+    def _between_symmetric(self, binary: Any, **kw: Any) -> str:
+        # DuckDB has no BETWEEN SYMMETRIC, which accepts its bounds in any order.
+        # Each use is processed again, as positional parameters need one per use.
+        low, high = binary.right.clauses
+        sql = [
+            self.process(element, **kw)
+            for element in (binary.left, low, high, binary.left, high, low)
+        ]
+        return "(%s BETWEEN %s AND %s OR %s BETWEEN %s AND %s)" % tuple(sql)
+
+    def visit_between_op_binary(self, binary: Any, operator: Any, **kw: Any) -> str:
+        if binary.modifiers.get("symmetric", False):
+            return self._between_symmetric(binary, **kw)
+        return super().visit_between_op_binary(binary, operator, **kw)
+
+    def visit_not_between_op_binary(self, binary: Any, operator: Any, **kw: Any) -> str:
+        if binary.modifiers.get("symmetric", False):
+            return "NOT " + self._between_symmetric(binary, **kw)
+        return super().visit_not_between_op_binary(binary, operator, **kw)
 
     def for_update_clause(self, select: Any, **kw: Any) -> str:
         # DuckDB has no row locks: concurrent writes to the same rows fail
@@ -327,6 +350,93 @@ class DuckDBNumeric(sqltypes.Numeric):
 class DuckDBFloat(sqltypes.Float):
     def bind_processor(self, dialect: Any) -> Any:
         return _process_decimal_bind
+
+    def literal_processor(self, dialect: Any) -> Any:
+        base = super().literal_processor(dialect)
+
+        def process(value: Any) -> str:
+            # Bare nan and inf are column names in DuckDB.
+            if isinstance(value, float) and not math.isfinite(value):
+                return f"CAST('{value}' AS DOUBLE)"
+            return base(value)
+
+        return process
+
+
+# An inlined value needs its type: DuckDB cannot tell '2024-01-02' from text, so
+# a view would store VARCHAR and `timestamp - '...'` has no matching operator.
+def _typed_literal(dialect: Any, render: Callable[[Any], str]) -> Callable[[Any], str]:
+    quote = sqltypes.String().literal_processor(dialect)
+    return lambda value: quote(value) if isinstance(value, str) else render(value)
+
+
+class DuckDBDate(sqltypes.Date):
+    def literal_processor(self, dialect: Any) -> Any:
+        return _typed_literal(dialect, _date_literal)
+
+
+class DuckDBDateTime(sqltypes.DateTime):
+    def literal_processor(self, dialect: Any) -> Any:
+        return _typed_literal(dialect, _datetime_literal)
+
+
+class DuckDBTime(sqltypes.Time):
+    def literal_processor(self, dialect: Any) -> Any:
+        return _typed_literal(dialect, _time_literal)
+
+
+class DuckDBInterval(INTERVAL):
+    @classmethod
+    def adapt_emulated_to_native(cls, interval: Any, **kw: Any) -> "DuckDBInterval":
+        return cls(precision=interval.second_precision)
+
+    def literal_processor(self, dialect: Any) -> Any:
+        return _typed_literal(dialect, _interval_literal)
+
+
+class DuckDBLargeBinary(sqltypes.LargeBinary):
+    def literal_processor(self, dialect: Any) -> Any:
+        return _binary_literal
+
+
+if TYPE_CHECKING or SQLALCHEMY_2:
+
+    class DuckDBUuid(sqltypes.Uuid[Any]):
+        def literal_processor(self, dialect: Any) -> Any:
+            base: Any = super().literal_processor(dialect)
+            if not self.native_uuid:
+                return base
+            return lambda value: f"CAST({base(value)} AS UUID)"
+
+
+def _date_literal(value: datetime.date) -> str:
+    # A datetime in a DATE column is cut to its date.
+    return f"DATE '{value.isoformat()[:10]}'"
+
+
+def _datetime_literal(value: datetime.date) -> str:
+    if not isinstance(value, datetime.datetime):
+        return _date_literal(value)
+    name = "TIMESTAMP" if value.utcoffset() is None else "TIMESTAMPTZ"
+    return f"{name} '{value.isoformat(' ')}'"
+
+
+def _time_literal(value: datetime.time) -> str:
+    name = "TIME" if value.utcoffset() is None else "TIMETZ"
+    return f"{name} '{value.isoformat()}'"
+
+
+def _interval_literal(value: datetime.timedelta) -> str:
+    # Days stay apart from the time, as in a bound timedelta.
+    microseconds = value.seconds * 1_000_000 + value.microseconds
+    return f"INTERVAL '{value.days} days {microseconds} microseconds'"
+
+
+def _binary_literal(value: Any) -> str:
+    # Hex escapes for every byte: DuckDB reads a backslash in text as an escape
+    # when it casts to BLOB, and rejects bytes above 127.
+    escaped = "".join(f"\\x{byte:02X}" for byte in bytes(value))
+    return f"CAST('{escaped}' AS BLOB)"
 
 
 class DuckDBNullType(sqltypes.NullType):

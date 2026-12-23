@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from typing import Any, Dict, Mapping, Optional, Sequence
 
@@ -21,6 +22,8 @@ def stringify_query_value(value: Any) -> str:
         return "true" if value else "false"
     if isinstance(value, timedelta):
         return format_interval(value)
+    if isinstance(value, Mapping):
+        return json.dumps(dict(value), sort_keys=True, separators=(",", ":"))
     return str(value)
 
 

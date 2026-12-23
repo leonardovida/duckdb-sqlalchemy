@@ -32,16 +32,30 @@ if TYPE_CHECKING:
     from ._quack import QuackSession
 
 
+class InterfaceError(duckdb.Error):
+    """The one PEP 249 exception that duckdb does not define. Never raised."""
+
+
 class DBAPI:
     # SQLAlchemy 1.4 lacks the numeric_dollar parameter style.
     paramstyle = "numeric_dollar" if SQLALCHEMY_2 else "qmark"
     apilevel = duckdb.apilevel
     threadsafety = duckdb.threadsafety
 
-    # this is being fixed upstream to add a proper exception hierarchy
-    Error = getattr(duckdb, "Error", RuntimeError)
-    TransactionException = getattr(duckdb, "TransactionException", Error)
-    ParserException = getattr(duckdb, "ParserException", Error)
+    # The PEP 249 names, which tools read from ``engine.dialect.dbapi``.
+    Warning = duckdb.Warning
+    Error = duckdb.Error
+    InterfaceError = InterfaceError
+    # DuckDB 1.3 defines DatabaseError without exporting it.
+    DatabaseError = duckdb.OperationalError.__mro__[1]
+    DataError = duckdb.DataError
+    OperationalError = duckdb.OperationalError
+    IntegrityError = duckdb.IntegrityError
+    InternalError = duckdb.InternalError
+    ProgrammingError = duckdb.ProgrammingError
+    NotSupportedError = duckdb.NotSupportedError
+    TransactionException = duckdb.TransactionException
+    ParserException = duckdb.ParserException
 
     @staticmethod
     def Binary(x: Any) -> Any:

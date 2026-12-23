@@ -1,8 +1,9 @@
 import os
+import re
 from datetime import timedelta
 from decimal import Decimal
 from functools import lru_cache
-from typing import Any, Dict, List, Set, Tuple, Type, Union
+from typing import Any, Dict, List, Mapping, Set, Tuple, Type, Union
 
 import duckdb
 from sqlalchemy import Boolean, Float, Integer, String
@@ -39,13 +40,47 @@ def get_native_config() -> Set[str]:
     """Settings ``duckdb.connect(config=...)`` accepts without extensions."""
     with duckdb.connect(":memory:") as conn:
         rows = conn.execute("SELECT name FROM duckdb_settings()").fetchall()
-    return {name for (name,) in rows}
+    # DuckDB 2.0 accepts extension_directory without listing it, and LOAD needs
+    # it before any SET runs.
+    return {name.lower() for (name,) in rows} | {"extension_directory"}
 
 
 @lru_cache()
 def get_core_config() -> Set[str]:
     """Settings passed to ``duckdb.connect`` for a MotherDuck database."""
     return get_native_config() | MOTHERDUCK_CONFIG_KEYS
+
+
+# Names learned from DuckDB: settings of one connection (search_path) and settings
+# of a running database (allowed_directories), which connect() rejects.
+_SET_ONLY_KEYS: Set[str] = set()
+_SET_ONLY_ERROR = re.compile(
+    r"could not set option .* as a global option"
+    r"|cannot change/set .* before the database is started",
+    re.IGNORECASE,
+)
+
+
+def set_only_config(exc: BaseException, config: Mapping[str, Any]) -> Set[str]:
+    """The keys of ``config`` that need ``SET``, if that is why connecting failed."""
+    if not _SET_ONLY_ERROR.search(str(exc)):
+        return set()
+    keys = set()
+    for key, value in config.items():
+        # DuckDB's message can name an alias of the setting, so try each one.
+        try:
+            duckdb.connect(":memory:", config={key: value}).close()
+        except duckdb.Error as error:
+            if _SET_ONLY_ERROR.search(str(error)):
+                keys.add(key)
+    _SET_ONLY_KEYS.update(key.lower() for key in keys)
+    return keys
+
+
+def needs_set(key: str, core_keys: Set[str]) -> bool:
+    """Whether a setting is applied with ``SET`` instead of ``connect()``."""
+    key = key.lower()
+    return key not in core_keys or key in _SET_ONLY_KEYS
 
 
 def apply_config(
@@ -55,6 +90,18 @@ def apply_config(
 ) -> None:
     processors = _build_literal_processors(dialect)
     string_processor = String().literal_processor(dialect=dialect)
+    # Locking the configuration refuses every later SET, so it goes last. When
+    # another connection of this database already locked it, that connection
+    # applied the database-wide settings too.
+    lock = {k: v for k, v in ext.items() if k.lower() == "lock_configuration"}
+    ext = {**{k: v for k, v in ext.items() if k not in lock}, **lock}
+    if lock:
+        locked, shared = conn.execute(
+            "SELECT current_setting('lock_configuration'), "
+            "list(lower(name)) FILTER (scope = 'GLOBAL') FROM duckdb_settings()"
+        ).fetchall()[0]
+        if locked:
+            ext = {k: v for k, v in ext.items() if k.lower() not in shared}
     for k, v in ext.items():
         key = validate_identifier(k, kind="config key")
         value_sql = _render_config_value(v, processors, string_processor)

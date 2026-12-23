@@ -90,6 +90,16 @@ means this process already has the file open with other settings, such as anothe
 `read_only` value or `threads`. Reuse one engine per file. To change the
 settings, call `engine.dispose()` on the first engine before connecting again.
 
+A plain `duckdb.connect()` to the same file conflicts as well, because the
+dialect identifies itself with the `custom_user_agent` setting. Take the driver
+connection from the engine instead:
+
+```python
+raw = engine.raw_connection()
+raw.driver_connection.execute("SELECT 42").fetchall()
+raw.close()
+```
+
 ## A foreign key blocks a delete or update
 
 `Violates foreign key constraint because key ... is still referenced` can appear
@@ -102,6 +112,10 @@ constraints cannot use CASCADE` comes from `ondelete=` or `onupdate=`.
 `Conflict on update!` means another open transaction changed those rows first.
 Roll back and run the whole transaction again, not only the failed statement.
 `duckdb_retry_on_transient` does not cover this case.
+
+`Catalog write-write conflict` means that two open transactions created, altered
+or dropped the same table, view or schema. Retry it the same way, and run schema
+changes from one place, such as a migration step before the workers start.
 
 ## A table function is used as a scalar function
 

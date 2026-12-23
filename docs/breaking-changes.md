@@ -18,6 +18,10 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **Inlined values**. Statements compiled with `literal_binds` now render `DATE '...'`, `TIMESTAMP '...'`, `TIME '...'`, `INTERVAL '...'`, `CAST('...' AS UUID)` and `CAST('...' AS BLOB)` instead of plain strings. The same applies to `CreateView` and `CreateTableAs`, whose columns now have those types instead of `VARCHAR`. Recreate views that were built from such literals, and update tests that compare the SQL text. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- **Preloaded extensions**. `preload_extensions` now runs `INSTALL` when an extension is missing, which downloads it. Set `autoinstall_known_extensions` to `False` in the config to keep the previous error. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+- **Paths in `create_engine_from_paths()`**. A single string raises `TypeError`. MotherDuck strings that start with `md:` or `motherduck:` are read literally, so replace percent-encoded values in them with the plain text. `duckdb:///` URLs are still decoded. [#266](https://github.com/leonardovida/duckdb-sqlalchemy/pull/266)
+
 ## [2.0.1.8](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.7...v2.0.1.8) (2026-12-22)
 
 - **Results read after their connection is released**. A result that is still referenced when its connection rolls back, closes or returns to the pool now keeps up to 10,000 unread rows. Reading more than that raises `InvalidRequestError`. Both cases previously returned no rows and no error, so review code that fetched rows after a `with engine.connect()` block for missing data. Read larger results inside the block. An unread `duckdb_arrow=True` statement that runs as a relation raises as well. [#264](https://github.com/leonardovida/duckdb-sqlalchemy/pull/264)

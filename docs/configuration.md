@@ -72,7 +72,9 @@ Every connection to one file in a process must use the same settings. See
 
 ## Preload extensions
 
-DuckDB can auto-install and auto-load extensions. You can preload extensions during connection:
+DuckDB installs and loads many extensions by itself when a query needs them.
+Preload an extension to have it ready on every connection. The dialect installs
+it first when it is missing, unless `autoinstall_known_extensions` is off:
 
 ```python
 engine = create_engine(
