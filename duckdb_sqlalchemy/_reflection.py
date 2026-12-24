@@ -895,6 +895,33 @@ class ReflectionDialect(PGDialect_psycopg2):
                 spellings.setdefault(key, (table, {}))[1][column.lower()] = column
         return spellings
 
+    def _constrained_columns(
+        self,
+        connection: "Connection",
+        tables: Dict[str, Tuple[str, str]],
+        rows: Dict[str, List[Dict[str, Any]]],
+        info_cache: Optional[Dict[Any, Any]],
+    ) -> Dict[str, List[List[str]]]:
+        """Return the columns of each constraint in their catalog spelling.
+
+        A constraint keeps the names as written in it, and DuckDB resolves
+        them case-insensitively. SQLAlchemy matches them exactly.
+        """
+        spellings = self._column_spellings(
+            connection, {(*tables[name], name.lower()) for name in rows}, info_cache
+        )
+        result = {}
+        for name, constraints in rows.items():
+            _, columns = spellings.get((*tables[name], name.lower()), (name, {}))
+            result[name] = [
+                [
+                    columns.get(column.lower(), column)
+                    for column in row["constraint_column_names"] or []
+                ]
+                for row in constraints
+            ]
+        return result
+
     def _duckdb_enum_rows(
         self, connection: "Connection", type_ids: Collection[Any]
     ) -> Dict[Any, Dict[str, Any]]:
@@ -1472,10 +1499,13 @@ class ReflectionDialect(PGDialect_psycopg2):
         rows = self._duckdb_constraint_rows(
             connection, "PRIMARY KEY", tables, kw.get("info_cache")
         )
+        columns = self._constrained_columns(
+            connection, tables, rows, kw.get("info_cache")
+        )
         constraints = {
             table_name: {
                 "name": row["constraint_name"],
-                "constrained_columns": list(row["constraint_column_names"] or []),
+                "constrained_columns": columns[table_name][0],
             }
             for table_name, (row, *_) in rows.items()
         }
@@ -1526,6 +1556,9 @@ class ReflectionDialect(PGDialect_psycopg2):
             },
             kw.get("info_cache"),
         )
+        columns = self._constrained_columns(
+            connection, tables, rows, kw.get("info_cache")
+        )
         # DuckDB foreign keys stay within the resolved child's schema.
         referred_schemas: Dict[str, Optional[str]] = {}
         if rows and schema is None:
@@ -1546,7 +1579,7 @@ class ReflectionDialect(PGDialect_psycopg2):
         for table_name, table_rows in rows.items():
             database_name, schema_name = tables[table_name]
             foreign_keys[table_name] = []
-            for row in table_rows:
+            for row, constrained_columns in zip(table_rows, columns[table_name]):
                 # REFERENCES keeps the names as written. DuckDB resolves them
                 # case-insensitively, so report the referenced table's own
                 # spelling, as for any other reflected name.
@@ -1557,7 +1590,7 @@ class ReflectionDialect(PGDialect_psycopg2):
                 foreign_keys[table_name].append(
                     {
                         "name": row["constraint_name"],
-                        "constrained_columns": list(row["constraint_column_names"]),
+                        "constrained_columns": constrained_columns,
                         "referred_schema": schema
                         if schema is not None
                         else referred_schemas.get(table_name),
@@ -1606,14 +1639,17 @@ class ReflectionDialect(PGDialect_psycopg2):
         rows = self._duckdb_constraint_rows(
             connection, "UNIQUE", tables, kw.get("info_cache")
         )
+        columns = self._constrained_columns(
+            connection, tables, rows, kw.get("info_cache")
+        )
         unique_constraints = {
             table_name: [
                 {
                     "name": row["constraint_name"],
-                    "column_names": list(row["constraint_column_names"]),
+                    "column_names": column_names,
                     "comment": None,
                 }
-                for row in table_rows
+                for row, column_names in zip(table_rows, columns[table_name])
             ]
             for table_name, table_rows in rows.items()
         }

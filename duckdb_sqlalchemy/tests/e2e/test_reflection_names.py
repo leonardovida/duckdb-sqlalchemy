@@ -64,6 +64,41 @@ def test_index_and_foreign_key_names_use_catalog_spelling(
         assert inspector.get_foreign_keys("orders")[0]["referred_columns"] == ["Id"]
 
 
+def test_constraint_columns_use_catalog_spelling(
+    make_engine: EngineFactory, db_path: Path, tmp_path: Path
+) -> None:
+    source = make_engine(db_path)
+    with source.begin() as conn:
+        conn.exec_driver_sql(
+            'CREATE TABLE customers ("Id" INTEGER, "Region" VARCHAR, '
+            '"Email" VARCHAR, PRIMARY KEY (ID, region), UNIQUE (EMAIL))'
+        )
+        conn.exec_driver_sql(
+            'CREATE TABLE orders ("CustomerId" INTEGER, "Region" VARCHAR, '
+            "FOREIGN KEY (customerid, REGION) REFERENCES customers (id, region))"
+        )
+    # Each method also has to work on its own, before columns are reflected.
+    primary_key = inspect(source).get_pk_constraint("customers")
+    assert primary_key["constrained_columns"] == ["Id", "Region"]
+    unique = inspect(source).get_unique_constraints("customers")
+    assert [constraint["column_names"] for constraint in unique] == [["Email"]]
+    (foreign_key,) = inspect(source).get_foreign_keys("orders")
+    assert foreign_key["constrained_columns"] == ["CustomerId", "Region"]
+    assert foreign_key["referred_columns"] == ["Id", "Region"]
+
+    metadata = _reflect(source, "customers", "orders")
+    assert metadata.tables["customers"].primary_key.columns.keys() == ["Id", "Region"]
+    target = make_engine(tmp_path / "copy.duckdb")
+    metadata.create_all(target)
+    copied = inspect(target)
+    assert copied.get_pk_constraint("customers")["constrained_columns"] == [
+        "Id",
+        "Region",
+    ]
+    assert len(copied.get_unique_constraints("customers")) == 1
+    assert len(copied.get_foreign_keys("orders")) == 1
+
+
 def test_schema_and_database_names_match_case_insensitively(
     make_engine: EngineFactory, db_path: Path, tmp_path: Path
 ) -> None:
