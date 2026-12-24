@@ -15,6 +15,7 @@ preserved from the upstream project for historical context.
 - Bind `datetime.time` values with a negative UTC offset, such as `-03:00`, also inside lists and dictionaries. DuckDB rejected them with `Failed to convert 'tzinfo' object`.
 - Keep tables and columns apart whose names differ only in the case of a letter outside A to Z, such as `"Ä"` and `"ä"`. Reflection mixed their columns and keys. Generated columns of tables with names such as `"ΑΣ"` or `"İx"` are recognized.
 - Accept settings of DuckDB's bundled extensions in the engine config and the URL, such as `TimeZone` and `binary_as_string`, and settings that need an open connection, such as `log_query_path`. Connecting failed with `the icu extension needs to be loaded` or `can only be set when a context is present`.
+- Keep every digit of integers beyond 64 bits on DuckDB 1.3 and 1.4. Its Python client passes them as `DOUBLE`, so `HUGEINT` columns stored rounded values without an error.
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
