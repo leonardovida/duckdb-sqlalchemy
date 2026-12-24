@@ -10,8 +10,8 @@ preserved from the upstream project for historical context.
 
 ### Features
 
-- Keep a MotherDuck Flight in sync with a GitHub folder with `md_link_flight_to_github()`, `md_pause_flight_github_link()`, `md_resume_flight_github_link()` and `md_unlink_flight_from_github()`. Pass `include_github_link=True` to `md_list_flights()` or `md_get_flight()` to read the state of a link. These need an updated MotherDuck extension for DuckDB 2.0.1.
-- `md_list_flight_grantees()`, `md_list_dive_grantees()` and `md_list_guide_grantees()` list who can run a Flight or open a Dive or Guide.
+- Keep a MotherDuck Flight in sync with a GitHub folder with `md_link_flight_to_github()`, `md_pause_flight_github_link()`, `md_resume_flight_github_link()` and `md_unlink_flight_from_github()`. Pass `include_github_link=True` to `md_list_flights()` or `md_get_flight()` to read the state of a link. These need an updated MotherDuck extension for DuckDB 2.0.1. [#271](https://github.com/leonardovida/duckdb-sqlalchemy/pull/271)
+- `md_list_flight_grantees()`, `md_list_dive_grantees()` and `md_list_guide_grantees()` list who can run a Flight or open a Dive or Guide. [#271](https://github.com/leonardovida/duckdb-sqlalchemy/pull/271)
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
