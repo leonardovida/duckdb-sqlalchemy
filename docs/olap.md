@@ -193,8 +193,8 @@ available with DuckDB 1.5.5.
 
 The [`prompt_jev`](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/ai-functions/prompt-jev/)
 helper supports the function's positional input and instructions plus named
-`choice`, `score`, `noul`, `multiple_choice`, `questions`, `box`, and
-`batch_size` arguments:
+`choice`, `score`, `noul`, `multiple_choice`, `questions`, `box`,
+`batch_size` and `model` arguments:
 
 ```python
 from sqlalchemy import select
@@ -226,6 +226,8 @@ combined as the function reference describes, so `box` cannot be used with
 instructions or criteria. `multiple_choice`, `box` and image input need the
 MotherDuck extension for DuckDB 1.5.6. Older clients reject them when the
 statement binds.
+
+Pass `model="jev-1.16.0"` to pin a Jev version. The default is `jev-latest`.
 
 MotherDuck currently limits `prompt_jev` to the regions listed in its function
 reference. The classification runs remotely and may incur usage charges.
@@ -367,6 +369,69 @@ with engine.connect() as conn:
             print(version, origin["github"]["commit_sha"])
 ```
 
+### Keep a Flight in sync with GitHub
+
+`md_link_flight_to_github` links a Flight to a folder on a branch or tag. It
+syncs the Flight right away and again after every push. Like the functions
+above, it needs DuckDB 2.0.1 with an updated MotherDuck extension. Only the
+Flight's owner can link it.
+
+```python
+from sqlalchemy import select
+from duckdb_sqlalchemy import (
+    md_link_flight_to_github,
+    md_list_flights,
+    md_pause_flight_github_link,
+    md_resume_flight_github_link,
+    md_unlink_flight_from_github,
+)
+
+flight_id = "00000000-0000-0000-0000-000000000000"
+
+# Each of these statements changes the Flight when it runs.
+link = md_link_flight_to_github(
+    flight_id=flight_id,
+    github="example/pipelines@main:flights/daily",
+    include_config=True,
+)
+link_stmt = select(link.c.current_version, link.c.github_link)
+pause_stmt = select(md_pause_flight_github_link(flight_id=flight_id))
+resume_stmt = select(md_resume_flight_github_link(flight_id=flight_id))
+unlink_stmt = select(md_unlink_flight_from_github(flight_id=flight_id))
+
+# Read the state of every link.
+flights = md_list_flights(include_github_link=True)
+links_stmt = select(flights.c.flight_name, flights.c.github_link).where(
+    flights.c.github_link.is_not(None)
+)
+```
+
+While a link is active, MotherDuck rejects `md_update_flight` for the fields
+that the link syncs. Pause the link to edit them. Resuming replaces those
+edits with the folder's content. To sync a linked Flight now, call
+`md_update_flight_from_github` with only `flight_id`.
+
+`github_link` is a dictionary with `repo_full_name`, `ref`, `path`,
+`include_config`, `include_schedule`, `state`, `last_synced_sha` and `error`,
+or `None` for a Flight that is not linked. `md_list_flights` and
+`md_get_flight` return it with `include_github_link=True`, because earlier
+extensions for DuckDB 2.0.1 do not have the column.
+
+### Who can run a Flight
+
+`md_list_flight_grantees` returns `grantee_name`, `grantee_type` (`user`,
+`role` or `organization`) and `privilege`. Pass the ID as a string or a
+`uuid.UUID`. `md_list_dive_grantees` and `md_list_guide_grantees` do the same
+for people who can open a Dive or a Guide.
+
+```python
+from sqlalchemy import select
+from duckdb_sqlalchemy import md_list_flight_grantees
+
+grantees = md_list_flight_grantees("00000000-0000-0000-0000-000000000000")
+stmt = select(grantees.c.grantee_name, grantees.c.grantee_type)
+```
+
 ### Flight usage
 
 `md_flight_usage()` returns one row per run, with the same columns as
@@ -408,6 +473,7 @@ columns that the extension for your installed DuckDB version returns:
 | `instance_type` | `md_list_flight_versions`, `md_get_flight_version` | 1.5.6+ |
 | `started_by_id`, `started_by_name` | `md_list_flight_runs`, `md_get_flight_run`, `md_run_flight` | 2.0.1+ |
 | `metadata` | `md_get_flight_version` | 2.0.1+ |
+| `github_link` (opt in with `include_github_link=True`) | `md_list_flights`, `md_get_flight` | Updated 2.0.1 extension |
 | `origin` (opt in with `include_origin=True`) | `md_list_flight_versions`, `md_get_flight_version` | Updated 2.0.1 extension |
 
 Updated MotherDuck extensions for DuckDB 1.5.6 can also return run authors

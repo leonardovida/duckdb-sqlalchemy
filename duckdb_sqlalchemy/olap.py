@@ -9,10 +9,12 @@ import os
 import warnings
 from functools import lru_cache
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple, Union
+from uuid import UUID
 
 from duckdb import __version__ as duckdb_version
 from packaging.version import Version
-from sqlalchemy import bindparam, func, select, text
+from sqlalchemy import bindparam, cast, func, select, text
+from sqlalchemy.dialects.postgresql import UUID as SQLUUID
 
 from ._validation import validate_identifier
 
@@ -156,6 +158,13 @@ MOTHERDUCK_FLIGHT_SUMMARY_COLUMNS = (
 )
 _FLIGHT_SUMMARY_WITH_OWNER = (*MOTHERDUCK_FLIGHT_SUMMARY_COLUMNS, "owner_name")
 _FLIGHT_GITHUB_COLUMNS = (*_FLIGHT_SUMMARY_WITH_OWNER, "github", "check_run_url")
+_FLIGHT_GITHUB_LINK_COLUMNS = (*_FLIGHT_SUMMARY_WITH_OWNER, "github_link")
+_FLIGHT_GITHUB_LINK_SYNC_COLUMNS = (
+    *_FLIGHT_GITHUB_LINK_COLUMNS,
+    "github",
+    "check_run_url",
+)
+_GRANTEE_COLUMNS = ("grantee_name", "grantee_type", "privilege")
 _GITHUB_INSTALLATION_COLUMNS = (
     "installation_id",
     "account_login",
@@ -269,10 +278,14 @@ def _dive_detail_columns() -> Tuple[str, ...]:
     )
 
 
-def _flight_summary_columns() -> Tuple[str, ...]:
+def _flight_summary_columns(*, include_github_link: bool = False) -> Tuple[str, ...]:
+    columns = MOTHERDUCK_FLIGHT_SUMMARY_COLUMNS
     if _client_at_least("1.5.5"):
-        return _FLIGHT_SUMMARY_WITH_OWNER
-    return MOTHERDUCK_FLIGHT_SUMMARY_COLUMNS
+        columns = _FLIGHT_SUMMARY_WITH_OWNER
+    # Older MotherDuck extensions for the same DuckDB 2.0.1 lack this column.
+    if include_github_link:
+        columns += ("github_link",)
+    return columns
 
 
 def _flight_version_columns(
@@ -342,6 +355,13 @@ __all__ = [
     "md_create_flight_from_github",
     "md_list_flights",
     "md_list_github_installations",
+    "md_link_flight_to_github",
+    "md_pause_flight_github_link",
+    "md_resume_flight_github_link",
+    "md_unlink_flight_from_github",
+    "md_list_flight_grantees",
+    "md_list_dive_grantees",
+    "md_list_guide_grantees",
     "md_flights",
     "md_get_flight",
     "md_update_flight",
@@ -903,6 +923,105 @@ def md_create_flight_from_github(
     )
 
 
+def md_link_flight_to_github(
+    *, columns: Optional[Iterable[str]] = None, **kwargs: Any
+) -> Any:
+    """Sync a Flight from a GitHub folder now and after every push.
+
+    Runs when the statement executes.
+
+    SQL parameters: flight_id and github='owner/repo[@ref][:path]' (required),
+    include_config, include_schedule. The ref is a branch or a tag.
+    """
+    return _motherduck_metadata_function(
+        "md_link_flight_to_github",
+        _FLIGHT_GITHUB_LINK_SYNC_COLUMNS,
+        columns=columns,
+        **kwargs,
+    )
+
+
+def md_pause_flight_github_link(
+    *, columns: Optional[Iterable[str]] = None, **kwargs: Any
+) -> Any:
+    """Stop syncing a linked Flight. Runs when the statement executes.
+
+    SQL parameters: flight_id (required).
+    """
+    return _motherduck_metadata_function(
+        "md_pause_flight_github_link",
+        _FLIGHT_GITHUB_LINK_COLUMNS,
+        columns=columns,
+        **kwargs,
+    )
+
+
+def md_resume_flight_github_link(
+    *, columns: Optional[Iterable[str]] = None, **kwargs: Any
+) -> Any:
+    """Resume a paused GitHub link. Runs when the statement executes.
+
+    The next sync replaces edits made to synced fields during the pause.
+
+    SQL parameters: flight_id (required).
+    """
+    return _motherduck_metadata_function(
+        "md_resume_flight_github_link",
+        _FLIGHT_GITHUB_LINK_COLUMNS,
+        columns=columns,
+        **kwargs,
+    )
+
+
+def md_unlink_flight_from_github(
+    *, columns: Optional[Iterable[str]] = None, **kwargs: Any
+) -> Any:
+    """Remove a Flight's GitHub link. Runs when the statement executes.
+
+    The Flight keeps its current version.
+
+    SQL parameters: flight_id (required).
+    """
+    return _motherduck_metadata_function(
+        "md_unlink_flight_from_github",
+        _FLIGHT_GITHUB_LINK_COLUMNS,
+        columns=columns,
+        **kwargs,
+    )
+
+
+def _grantees(
+    name: str, object_id: Union[str, UUID], columns: Optional[Iterable[str]]
+) -> Any:
+    # These functions take one positional UUID and reject an untyped string.
+    return table_function(
+        name,
+        cast(str(object_id), SQLUUID(as_uuid=False)),
+        columns=_GRANTEE_COLUMNS if columns is None else columns,
+    )
+
+
+def md_list_flight_grantees(
+    flight_id: Union[str, UUID], *, columns: Optional[Iterable[str]] = None
+) -> Any:
+    """List the users, roles and organization that can run a Flight."""
+    return _grantees("md_list_flight_grantees", flight_id, columns)
+
+
+def md_list_dive_grantees(
+    dive_id: Union[str, UUID], *, columns: Optional[Iterable[str]] = None
+) -> Any:
+    """List the users, roles and organization that can open a Dive."""
+    return _grantees("md_list_dive_grantees", dive_id, columns)
+
+
+def md_list_guide_grantees(
+    guide_id: Union[str, UUID], *, columns: Optional[Iterable[str]] = None
+) -> Any:
+    """List the users, roles and organization that can open a Guide."""
+    return _grantees("md_list_guide_grantees", guide_id, columns)
+
+
 def md_list_github_installations(*, columns: Optional[Iterable[str]] = None) -> Any:
     """List the organization's GitHub App installations and repositories."""
     return _motherduck_metadata_function(
@@ -910,14 +1029,21 @@ def md_list_github_installations(*, columns: Optional[Iterable[str]] = None) -> 
     )
 
 
-def md_list_flights(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+def md_list_flights(
+    *,
+    columns: Optional[Iterable[str]] = None,
+    include_github_link: bool = False,
+    **kwargs: Any,
+) -> Any:
     """List Flights.
 
     SQL parameters: owner_only, limit, offset.
+    ``include_github_link=True`` adds the Flight's GitHub link on updated
+    extensions.
     """
     return _motherduck_metadata_function(
         "md_list_flights",
-        _flight_summary_columns(),
+        _flight_summary_columns(include_github_link=include_github_link),
         columns=columns,
         **kwargs,
     )
@@ -928,14 +1054,21 @@ def md_flights(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any
     return md_list_flights(columns=columns, **kwargs)
 
 
-def md_get_flight(*, columns: Optional[Iterable[str]] = None, **kwargs: Any) -> Any:
+def md_get_flight(
+    *,
+    columns: Optional[Iterable[str]] = None,
+    include_github_link: bool = False,
+    **kwargs: Any,
+) -> Any:
     """Read one Flight.
 
     SQL parameters: flight_id (required).
+    ``include_github_link=True`` adds the Flight's GitHub link on updated
+    extensions.
     """
     return _motherduck_metadata_function(
         "md_get_flight",
-        _flight_summary_columns(),
+        _flight_summary_columns(include_github_link=include_github_link),
         columns=columns,
         **kwargs,
     )

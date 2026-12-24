@@ -197,6 +197,7 @@ Nothing runs until the statement executes:
 | `md_update_dive_status` | Set `draft`, `ready`, `endorsed` or `archived` for a version |
 | `md_list_dive_versions` | List the version history |
 | `md_get_dive_version` | Fetch one version, including its content |
+| `md_list_dive_grantees` | List who can open the Dive. Pass its ID as the first argument |
 | `md_delete_dive` | Delete the Dive and its version history |
 
 ```python

@@ -83,6 +83,7 @@ When you connect to MotherDuck with DuckDB 2.0.1:
 - The December 17 extension adds [GitHub sources and version origins](olap.html#flights-from-github)
   and [per-run Flight usage](olap.html#flight-usage). If the functions are
   missing on 2.0.1, restart the client with an updated MotherDuck extension.
+- The December 22 extension adds [links that keep a Flight in sync with GitHub](olap.html#keep-a-flight-in-sync-with-github).
 
 MotherDuck publishes end-of-support dates in its
 [version lifecycle schedule](https://motherduck.com/docs/troubleshooting/version-lifecycle-schedules/)
