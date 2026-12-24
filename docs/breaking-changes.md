@@ -18,6 +18,8 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 ## Unreleased
 
+- **GitHub links for Flights and access lists**. `md_link_flight_to_github`, `md_pause_flight_github_link`, `md_resume_flight_github_link` and `md_unlink_flight_from_github` need an updated MotherDuck extension for DuckDB 2.0.1. The columns of `md_list_flights` and `md_get_flight` stay unchanged. Set `include_github_link=True` to add `github_link`, which earlier extensions do not return. The new `md_list_flight_grantees`, `md_list_dive_grantees` and `md_list_guide_grantees` take the ID as their first argument. Existing code needs no change. [#271](https://github.com/leonardovida/duckdb-sqlalchemy/pull/271)
+
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
 - **Unsupported objects in large INSERTs**. Batches of 1,000 rows or more raise `NotSupportedError` for values DuckDB cannot bind, such as plain `enum.Enum` members, `pathlib.Path`, `Fraction` and `ipaddress` objects, as smaller batches always did. They were stored as text such as `Color.red` or `<Item object at 0x...>` before. Pass `member.value` or `str(value)`, or declare the column with `Enum`, and check text columns that were loaded this way. [#269](https://github.com/leonardovida/duckdb-sqlalchemy/pull/269)
