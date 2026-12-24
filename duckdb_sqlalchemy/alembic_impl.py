@@ -40,7 +40,7 @@ from ._ddl import (
     _unescape_text_binds,
 )
 from ._reflection import DuckDBInspector, _fold, _strip_enclosing_parentheses
-from ._supports import duckdb_version
+from ._supports import SQLALCHEMY_2, duckdb_version
 from .datatypes import (
     DuckDBInteger,
     FixedArray,
@@ -449,9 +449,44 @@ class DuckDBImpl(DefaultImpl):
         # on an error.
         boolean = isinstance(inspector_column.type, sqltypes.Boolean)
         column_type = self.dialect.type_compiler_instance.process(inspector_column.type)
-        return _normalize_default(
-            rendered_inspector_default, boolean, column_type
-        ) != _normalize_default(rendered_metadata_default, boolean, column_type)
+
+        def differs(*defaults: str) -> bool:
+            first, second = (
+                _normalize_default(default, boolean, column_type)
+                for default in defaults
+            )
+            return first != second
+
+        if not differs(rendered_inspector_default, rendered_metadata_default):
+            return False
+        # Let DuckDB spell both, for example list_value(1, 2) for [1, 2].
+        return differs(
+            self._duckdb_spelling(rendered_inspector_default),
+            self._duckdb_spelling(rendered_metadata_default),
+        )
+
+    def _duckdb_spelling(self, expression: str) -> str:
+        """``expression`` as DuckDB writes it in the catalog, without running it.
+
+        Text that DuckDB cannot parse is returned unchanged. The JSON functions
+        report such text in their result, so the transaction stays usable.
+        """
+        connection = self.connection
+        if connection is None:
+            return expression
+        tree = "json_serialize_sql(CAST($1 AS VARCHAR))"
+        parameters = (f"SELECT {expression}",)
+        failed = connection.exec_driver_sql(
+            f"SELECT json_extract_string({tree}, '$.error')", parameters
+        ).scalar()
+        if failed != "false":
+            return expression
+        sql = connection.exec_driver_sql(
+            f"SELECT json_deserialize_sql({tree})", parameters
+        ).scalar()
+        return _MAIN_FUNCTION_RE.sub(
+            lambda match: match.group(1) or "", str(sql)[len("SELECT ") :]
+        )
 
     def compare_type(self, inspector_column: Any, metadata_column: Any) -> bool:
         # Alembic compares type classes, so a STRUCT that gained a field
@@ -668,6 +703,9 @@ _CAST_RE = re.compile(r"CAST\((.*) AS ([\w\s(),\"]+)\)", re.IGNORECASE | re.DOTA
 # DuckDB stores x::VARCHAR as CAST(x AS VARCHAR)
 _SHORT_CAST_RE = re.compile(r"(.*?)\s*::\s*([\w\s(),\"]+)", re.DOTALL)
 _STRING_RE = re.compile(r"('(?:[^']|'')*')")
+# DuckDB 1.x qualifies some functions, as in main.list_value(1, 2). Strings
+# match first, so their text stays.
+_MAIN_FUNCTION_RE = re.compile(r"""('(?:[^']|'')*')|\bmain\.(?=[\w"])""")
 _BOOLEAN_DEFAULTS = {"t": "true", "true": "true", "f": "false", "false": "false"}
 
 
@@ -716,7 +754,9 @@ def _unwrap_type(type_obj: Any) -> Any:
     ``Interval`` stay, as they compile to their own DDL."""
     type_obj = sqltypes.to_instance(type_obj)
     while isinstance(type_obj, sqltypes.TypeDecorator):
-        impl = sqltypes.to_instance(type_obj.impl_instance)
+        impl = sqltypes.to_instance(
+            type_obj.impl_instance if SQLALCHEMY_2 else type_obj.impl
+        )
         if not isinstance(impl, (Struct, Union, Map, FixedArray, sqltypes.ARRAY)):
             break
         type_obj = impl

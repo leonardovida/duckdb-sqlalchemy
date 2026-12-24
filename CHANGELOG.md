@@ -19,6 +19,8 @@ preserved from the upstream project for historical context.
 - Create columns of the types `BINARY(n)`, `VARBINARY(n)`, `CLOB`, `Interval(second_precision=n)`, `postgresql.TIME(precision=n)` and `postgresql.TIMESTAMP(timezone=True, precision=n)`. DuckDB rejects their length or precision, so `metadata.create_all()` and `cast()` failed. [#285](https://github.com/leonardovida/duckdb-sqlalchemy/pull/285)
 - Alembic autogenerate no longer reports a type change on every run for `postgresql.TIMESTAMP(precision=n)` columns. [#285](https://github.com/leonardovida/duckdb-sqlalchemy/pull/285)
 - Compile `data[("a", "b")].astext`, `has_key()`, `has_any()` and `has_all()` on `postgresql.JSON` and `JSONB` columns for DuckDB. They rendered the PostgreSQL operators `#>>`, `?`, `?|` and `?&`, which DuckDB rejects with a parser error. [#286](https://github.com/leonardovida/duckdb-sqlalchemy/pull/286)
+- Alembic autogenerate with `compare_server_default=True` recognizes unchanged defaults that DuckDB stores in another form, such as `[1, 2]`, `DATE '2026-01-01'`, `INTERVAL 1 DAY` and `CASE` expressions. It reported them as changed on every run. [#287](https://github.com/leonardovida/duckdb-sqlalchemy/pull/287)
+- Compare `Interval` and other `TypeDecorator` columns in Alembic autogenerate on SQLAlchemy 1.4, which failed with `object has no attribute 'impl_instance'`. [#287](https://github.com/leonardovida/duckdb-sqlalchemy/pull/287)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 
