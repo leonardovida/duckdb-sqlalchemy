@@ -8,18 +8,35 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
+
+### Highlights
+
+- Reflection keeps primary keys, foreign keys and unique constraints whose columns are written in another case. `MetaData.reflect()` dropped such primary keys without an error. [#272](https://github.com/leonardovida/duckdb-sqlalchemy/pull/272)
+- Integers and decimals keep their digits in floor division, in `HUGEINT` columns on DuckDB 1.3 and 1.4, and in divisions that DuckDB computes in `DOUBLE`. [#273](https://github.com/leonardovida/duckdb-sqlalchemy/pull/273), [#277](https://github.com/leonardovida/duckdb-sqlalchemy/pull/277), [#281](https://github.com/leonardovida/duckdb-sqlalchemy/pull/281)
+- Division with `/` and `postgresql.UUID(as_uuid=True)` columns work on SQLAlchemy 1.4, which Apache Superset uses. [#279](https://github.com/leonardovida/duckdb-sqlalchemy/pull/279), [#280](https://github.com/leonardovida/duckdb-sqlalchemy/pull/280)
+
+### Upgrading from 2.0.1.9
+
+1. Upgrade the package, for example with `pip install --upgrade duckdb-sqlalchemy`.
+2. Review the [behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html). Floor division of integers returns `int`, and decimal divisions show more digits.
+3. Review the next migration that Alembic autogenerate creates, because more constraints are reflected.
+4. Reload integers beyond 64 bits that were inserted with DuckDB 1.3 or 1.4, because they can be rounded.
+
 ### Bug Fixes
 
-- Reflect primary keys, foreign keys and unique constraints whose column names are written in another case than the columns. Reflection dropped such primary keys, and `metadata.create_all()` failed on such foreign keys.
-- Return exact results from integer floor division (`//`). Quotients above 2^53 were rounded, for example `9007199254740993 // 1` returned `9007199254740992.0`.
-- Bind `datetime.time` values with a negative UTC offset, such as `-03:00`, also inside lists and dictionaries. DuckDB rejected them with `Failed to convert 'tzinfo' object`.
-- Keep tables and columns apart whose names differ only in the case of a letter outside A to Z, such as `"Ä"` and `"ä"`. Reflection mixed their columns and keys. Generated columns of tables with names such as `"ΑΣ"` or `"İx"` are recognized.
-- Accept settings of DuckDB's bundled extensions in the engine config and the URL, such as `TimeZone` and `binary_as_string`, and settings that need an open connection, such as `log_query_path`. Connecting failed with `the icu extension needs to be loaded` or `can only be set when a context is present`.
-- Keep every digit of integers beyond 64 bits on DuckDB 1.3 and 1.4. Its Python client passes them as `DOUBLE`, so `HUGEINT` columns stored rounded values without an error.
-- Create tables with `BIT` columns on DuckDB 1.3 and 1.4. Reflected `BIT` columns were rendered as `BIT(1)`, which these versions reject.
-- Read `postgresql.UUID(as_uuid=True)` columns on SQLAlchemy 1.4. Results raised `AttributeError: 'UUID' object has no attribute 'replace'`.
-- Divide with `/` on SQLAlchemy 1.4. Every such expression raised `AttributeError: 'super' object has no attribute 'visit_truediv_binary'`. Exact decimal division also accepts bound values there.
-- Keep the digits of `Numeric` expressions that DuckDB computes in `DOUBLE`. SQLAlchemy gives `a / b` the type of one operand, and the result was rounded to that scale, so `21.03 / 100` could return `Decimal("0")`.
+- Reflect primary keys, foreign keys and unique constraints whose column names are written in another case than the columns. Reflection dropped such primary keys, and `metadata.create_all()` failed on such foreign keys. [#272](https://github.com/leonardovida/duckdb-sqlalchemy/pull/272)
+- Return exact results from integer floor division (`//`). Quotients above 2^53 were rounded, for example `9007199254740993 // 1` returned `9007199254740992.0`. [#273](https://github.com/leonardovida/duckdb-sqlalchemy/pull/273)
+- Bind `datetime.time` values with a negative UTC offset, such as `-03:00`, also inside lists and dictionaries. DuckDB rejected them with `Failed to convert 'tzinfo' object`. [#274](https://github.com/leonardovida/duckdb-sqlalchemy/pull/274)
+- Keep tables and columns apart whose names differ only in the case of a letter outside A to Z, such as `"Ä"` and `"ä"`. Reflection mixed their columns and keys. Generated columns of tables with names such as `"ΑΣ"` or `"İx"` are recognized. [#275](https://github.com/leonardovida/duckdb-sqlalchemy/pull/275)
+- Accept settings of DuckDB's bundled extensions in the engine config and the URL, such as `TimeZone` and `binary_as_string`, and settings that need an open connection, such as `log_query_path`. Connecting failed with `the icu extension needs to be loaded` or `can only be set when a context is present`. [#276](https://github.com/leonardovida/duckdb-sqlalchemy/pull/276)
+- Keep every digit of integers beyond 64 bits on DuckDB 1.3 and 1.4. Its Python client passes them as `DOUBLE`, so `HUGEINT` columns stored rounded values without an error. [#277](https://github.com/leonardovida/duckdb-sqlalchemy/pull/277)
+- Create tables with `BIT` columns on DuckDB 1.3 and 1.4. Reflected `BIT` columns were rendered as `BIT(1)`, which these versions reject. [#278](https://github.com/leonardovida/duckdb-sqlalchemy/pull/278)
+- Read `postgresql.UUID(as_uuid=True)` columns on SQLAlchemy 1.4. Results raised `AttributeError: 'UUID' object has no attribute 'replace'`. [#279](https://github.com/leonardovida/duckdb-sqlalchemy/pull/279)
+- Divide with `/` on SQLAlchemy 1.4. Every such expression raised `AttributeError: 'super' object has no attribute 'visit_truediv_binary'`. Exact decimal division also accepts bound values there. [#280](https://github.com/leonardovida/duckdb-sqlalchemy/pull/280)
+- Keep the digits of `Numeric` expressions that DuckDB computes in `DOUBLE`. SQLAlchemy gives `a / b` the type of one operand, and the result was rounded to that scale, so `21.03 / 100` could return `Decimal("0")`. [#281](https://github.com/leonardovida/duckdb-sqlalchemy/pull/281)
+
+**Full diff:** https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
