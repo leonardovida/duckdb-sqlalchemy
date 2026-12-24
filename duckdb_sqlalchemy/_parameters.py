@@ -1,41 +1,58 @@
-"""Bind NumPy scalars, which DuckDB only accepts inside typed arrays."""
+"""Convert parameters that DuckDB cannot bind: NumPy scalars and some times."""
 
 import datetime
 import importlib
-import sys
 from decimal import Decimal
 from typing import Any
 
 import duckdb
+
+from ._supports import duckdb_version
+
+# DuckDB before 1.5 binds integers beyond 64 bits as DOUBLE, which rounds them.
+_ROUNDS_INTEGERS = duckdb_version.release < (1, 5)
 
 # Types DuckDB binds itself. Checked by exact type for speed.
 _NATIVE_KINDS = frozenset(
     {
         type(None),
         bool,
-        int,
         float,
         str,
         bytes,
         Decimal,
         datetime.date,
         datetime.datetime,
-        datetime.time,
         datetime.timedelta,
+        *(() if _ROUNDS_INTEGERS else (int,)),
     }
 )
 
 
-def bind_numpy_scalars(value: Any, *, typed: bool = True) -> Any:
-    """``value`` with every NumPy scalar DuckDB cannot bind replaced.
+def convert_parameters(value: Any, *, typed: bool = True) -> Any:
+    """``value`` with every member DuckDB cannot bind replaced.
 
-    Parameters without such scalars are returned unchanged. ``typed`` keeps
-    float32 as FLOAT, so that a text column stores 1.1 instead of
-    1.100000023841858, as DuckDB does for NumPy and Arrow data.
+    These are NumPy scalars, which DuckDB only accepts inside typed arrays,
+    times with a negative UTC offset and, before DuckDB 1.5, integers beyond
+    64 bits. Other parameters are returned unchanged. ``typed`` keeps float32 as FLOAT, so that a text column stores
+    1.1 instead of 1.100000023841858, as DuckDB does for NumPy and Arrow data.
     """
-    if "numpy" not in sys.modules:
-        return value
     return _bind(value, typed)
+
+
+def _bind_time(value: datetime.time) -> Any:
+    # DuckDB rejects the timedelta(days=-1, ...) that Python uses for these.
+    offset = value.utcoffset()
+    if offset is not None and offset.days < 0:
+        return duckdb.Value(value.isoformat(), _TIMETZ)
+    return value
+
+
+def _bind_integer(value: int) -> Any:
+    if -(2**63) <= value < 2**64 or not -(2**127) <= value < 2**128:
+        return value
+    kind = _HUGEINT if value < 2**127 else _UHUGEINT
+    return duckdb.Value(str(int(value)), kind)
 
 
 def _bind(value: Any, typed: bool) -> Any:
@@ -56,6 +73,10 @@ def _bind(value: Any, typed: bool) -> Any:
         if all(members[key] is item for key, item in value.items()):
             return value
         return members
+    if _ROUNDS_INTEGERS and isinstance(value, int):
+        return _bind_integer(value)
+    if isinstance(value, datetime.time):
+        return _bind_time(value)
     dtype = getattr(value, "dtype", None)
     if dtype is None or not hasattr(dtype, "kind"):
         return value
@@ -67,7 +88,7 @@ def _bind(value: Any, typed: bool) -> Any:
     if dtype.kind == "b":
         return bool(value)
     if dtype.kind in "iu":
-        return int(value)
+        return int(value)  # 64 bits at most
     if dtype.kind == "f" and not isinstance(value, float):
         if typed and dtype.itemsize <= 4:
             return duckdb.Value(float(value), _FLOAT)
@@ -78,12 +99,15 @@ def _bind(value: Any, typed: bool) -> Any:
     return value
 
 
-def _float_type() -> Any:
+def _duckdb_types() -> Any:
     # DuckDB 1.4 renamed duckdb.typing to duckdb.sqltypes.
     try:
-        return importlib.import_module("duckdb.sqltypes").FLOAT
+        return importlib.import_module("duckdb.sqltypes")
     except ImportError:
-        return importlib.import_module("duckdb.typing").FLOAT
+        return importlib.import_module("duckdb.typing")
 
 
-_FLOAT = _float_type()
+_FLOAT = _duckdb_types().FLOAT
+_TIMETZ = _duckdb_types().TIME_TZ
+_HUGEINT = _duckdb_types().HUGEINT
+_UHUGEINT = duckdb.type("UHUGEINT")

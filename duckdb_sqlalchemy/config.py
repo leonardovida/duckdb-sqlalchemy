@@ -51,12 +51,16 @@ def get_core_config() -> Set[str]:
     return get_native_config() | MOTHERDUCK_CONFIG_KEYS
 
 
-# Names learned from DuckDB: settings of one connection (search_path) and settings
-# of a running database (allowed_directories), which connect() rejects.
+# Names learned from DuckDB: settings of one connection (search_path), settings of
+# a running database (allowed_directories) and settings of extensions that load
+# after connect() reads its config (TimeZone).
 _SET_ONLY_KEYS: Set[str] = set()
 _SET_ONLY_ERROR = re.compile(
     r"could not set option .* as a global option"
-    r"|cannot change/set .* before the database is started",
+    r"|cannot change/set .* before the database is started"
+    r"|can only be set when"
+    r"|extension needs to be loaded"
+    r"|options were not recognized",
     re.IGNORECASE,
 )
 
@@ -66,10 +70,16 @@ def set_only_config(exc: BaseException, config: Mapping[str, Any]) -> Set[str]:
     if not _SET_ONLY_ERROR.search(str(exc)):
         return set()
     keys = set()
+    native_keys = get_native_config()
     for key, value in config.items():
+        # The MotherDuck extension reads its settings while connecting.
+        if key.lower() not in native_keys:
+            continue
         # DuckDB's message can name an alias of the setting, so try each one.
+        # Autoloading would download the extension and hide the error.
+        probe = {"autoload_known_extensions": False, key: value}
         try:
-            duckdb.connect(":memory:", config={key: value}).close()
+            duckdb.connect(":memory:", config=probe).close()
         except duckdb.Error as error:
             if _SET_ONLY_ERROR.search(str(error)):
                 keys.add(key)

@@ -49,7 +49,8 @@ boundaries:
 - Private helpers: `_statements.py` (idempotent-statement, transient-error, and
   disconnect detection for retries), `_bulk_insert.py` and `_row_shape.py`
   (Arrow/pandas data for the register bulk-insert path), `_arrow.py`
-  (`duckdb_arrow` results and owned batch readers), `_checkpoint.py` (`checkpoint()`), `_query.py` (URL
+  (`duckdb_arrow` results and owned batch readers), `_parameters.py` (values
+  DuckDB cannot bind), `_checkpoint.py` (`checkpoint()`), `_query.py` (URL
   query coercion), `_validation.py` (identifier checks), and `capabilities.py`
   / `_supports.py` (DuckDB version feature flags).
 

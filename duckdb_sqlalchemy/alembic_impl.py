@@ -39,7 +39,7 @@ from ._ddl import (
     _implicit_sequence_ddl_name,
     _unescape_text_binds,
 )
-from ._reflection import DuckDBInspector, _strip_enclosing_parentheses
+from ._reflection import DuckDBInspector, _fold, _strip_enclosing_parentheses
 from ._supports import duckdb_version
 from .datatypes import (
     DuckDBInteger,
@@ -363,7 +363,7 @@ class DuckDBImpl(DefaultImpl):
         inspector = inspect(self.connection)
         assert inspector is not None
         for column in inspector.get_columns(table_name, schema=schema):
-            if column["name"].lower() == str(column_name).lower():
+            if _fold(column["name"]) == _fold(str(column_name)):
                 return column["name"]
         return None
 
@@ -810,13 +810,13 @@ def _rename_columns_in_sql(sql: str, renames: Dict[str, str]) -> str:
         start, end = match.span()
         if (
             name is None
-            or name.lower() not in renames
+            or _fold(name) not in renames
             or sql[:start].rstrip().endswith(".")  # a STRUCT field
             or any(first <= start < last for first, last in types)
             or (bare is not None and is_syntax(bare, start, end))
         ):
             return match.group()
-        return '"' + renames[name.lower()].replace('"', '""') + '"'
+        return '"' + renames[_fold(name)].replace('"', '""') + '"'
 
     return _SQL_TOKEN_RE.sub(replace, sql)
 
@@ -824,7 +824,7 @@ def _rename_columns_in_sql(sql: str, renames: Dict[str, str]) -> str:
 def _rename_columns_in_expressions(batch_impl: Any) -> None:
     """Follow column renames in CHECKs, generated columns and expression indexes."""
     renames = {
-        name.lower(): column.name
+        _fold(name): column.name
         for name, column in batch_impl.columns.items()
         if column.name != name
     }
@@ -845,7 +845,7 @@ def _index_uses_column(index: Dict[str, Any], column_name: str) -> bool:
     """Whether a reflected index covers ``column_name`` or uses it in an expression."""
     if column_name in (index.get("column_names") or ()):
         return True
-    target = column_name.lower()
+    target = _fold(column_name)
     for expression in index.get("expressions") or ():
         for match in _SQL_TOKEN_RE.finditer(expression):
             quoted, bare = match.groups()
@@ -857,7 +857,7 @@ def _index_uses_column(index: Dict[str, Any], column_name: str) -> bool:
                 name = bare
             else:
                 continue  # a string literal or a function name
-            if name.lower() == target:
+            if _fold(name) == target:
                 return True
     return False
 

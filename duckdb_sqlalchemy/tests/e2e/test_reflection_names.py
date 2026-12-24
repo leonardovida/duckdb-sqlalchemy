@@ -64,6 +64,41 @@ def test_index_and_foreign_key_names_use_catalog_spelling(
         assert inspector.get_foreign_keys("orders")[0]["referred_columns"] == ["Id"]
 
 
+def test_constraint_columns_use_catalog_spelling(
+    make_engine: EngineFactory, db_path: Path, tmp_path: Path
+) -> None:
+    source = make_engine(db_path)
+    with source.begin() as conn:
+        conn.exec_driver_sql(
+            'CREATE TABLE customers ("Id" INTEGER, "Region" VARCHAR, '
+            '"Email" VARCHAR, PRIMARY KEY (ID, region), UNIQUE (EMAIL))'
+        )
+        conn.exec_driver_sql(
+            'CREATE TABLE orders ("CustomerId" INTEGER, "Region" VARCHAR, '
+            "FOREIGN KEY (customerid, REGION) REFERENCES customers (id, region))"
+        )
+    # Each method also has to work on its own, before columns are reflected.
+    primary_key = inspect(source).get_pk_constraint("customers")
+    assert primary_key["constrained_columns"] == ["Id", "Region"]
+    unique = inspect(source).get_unique_constraints("customers")
+    assert [constraint["column_names"] for constraint in unique] == [["Email"]]
+    (foreign_key,) = inspect(source).get_foreign_keys("orders")
+    assert foreign_key["constrained_columns"] == ["CustomerId", "Region"]
+    assert foreign_key["referred_columns"] == ["Id", "Region"]
+
+    metadata = _reflect(source, "customers", "orders")
+    assert metadata.tables["customers"].primary_key.columns.keys() == ["Id", "Region"]
+    target = make_engine(tmp_path / "copy.duckdb")
+    metadata.create_all(target)
+    copied = inspect(target)
+    assert copied.get_pk_constraint("customers")["constrained_columns"] == [
+        "Id",
+        "Region",
+    ]
+    assert len(copied.get_unique_constraints("customers")) == 1
+    assert len(copied.get_foreign_keys("orders")) == 1
+
+
 def test_schema_and_database_names_match_case_insensitively(
     make_engine: EngineFactory, db_path: Path, tmp_path: Path
 ) -> None:
@@ -218,3 +253,54 @@ def test_alembic_sees_no_diff_for_string_defaults_and_text(
         )
         diffs = compare_metadata(context, changed)
         assert [diff[0][0] for diff in diffs] == ["modify_default"]
+
+
+def test_names_that_differ_in_the_case_of_other_letters(
+    make_engine: EngineFactory,
+) -> None:
+    engine = make_engine("duckdb:///:memory:")
+    with engine.begin() as conn:
+        for statement in (
+            'CREATE TABLE "Ä" ("É" INTEGER PRIMARY KEY, "é" INTEGER)',
+            'CREATE TABLE "ä" ("É" INTEGER UNIQUE, "é" INTEGER PRIMARY KEY, '
+            '"next" INTEGER GENERATED ALWAYS AS ("É" + 1))',
+            'CREATE INDEX first ON "Ä" ("é")',
+            'CREATE TABLE child (id INTEGER REFERENCES "ä" ("é"))',
+        ):
+            conn.exec_driver_sql(statement)
+
+        upper = Table("Ä", MetaData(), autoload_with=conn)
+        lower = Table("ä", MetaData(), autoload_with=conn)
+        assert upper.c.keys() == ["É", "é"]
+        assert upper.primary_key.columns.keys() == ["É"]
+        assert [index.columns.keys() for index in upper.indexes] == [["é"]]
+        assert lower.c.keys() == ["É", "é", "next"]
+        assert lower.primary_key.columns.keys() == ["é"]
+        assert lower.c.next.computed is not None
+        assert not lower.indexes
+
+        inspector = inspect(conn)
+        (unique,) = inspector.get_unique_constraints("ä")
+        assert unique["column_names"] == ["É"]
+        assert inspector.get_unique_constraints("Ä") == []
+        (foreign_key,) = inspector.get_foreign_keys("child")
+        assert foreign_key["referred_table"] == "ä"
+        assert foreign_key["referred_columns"] == ["é"]
+        assert inspector.has_table("Ä")
+        assert not inspector.has_table("É")
+
+
+@pytest.mark.parametrize("name", ["ΑΣ", "İx", "ẞ", "TaBle"])
+def test_generated_columns_of_tables_with_any_name(
+    make_engine: EngineFactory, name: str
+) -> None:
+    # str.lower() gives other text than DuckDB's lower() for some of these.
+    with make_engine("duckdb:///:memory:").begin() as conn:
+        conn.exec_driver_sql(
+            f'CREATE TABLE "{name}" (id INTEGER PRIMARY KEY, '
+            "twice INTEGER GENERATED ALWAYS AS (id * 2))"
+        )
+        table = Table(name, MetaData(), autoload_with=conn)
+        assert table.c.twice.computed is not None
+        assert table.c.twice.server_default is table.c.twice.computed
+        assert table.primary_key.columns.keys() == ["id"]

@@ -1,12 +1,19 @@
 """SELECT features that PostgreSQL spells differently from DuckDB."""
 
+from decimal import Decimal
+from typing import Any
+
 import pytest
 from sqlalchemy import (
+    BigInteger,
     Column,
     Integer,
     MetaData,
+    Numeric,
+    Sequence,
     Table,
     bindparam,
+    cast,
     exc,
     func,
     insert,
@@ -14,10 +21,17 @@ from sqlalchemy import (
     select,
     tablesample,
 )
+from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.operators import ColumnOperators
 
+from ..._supports import SQLALCHEMY_2
 from .conftest import EngineFactory
+
+needs_floor_division = pytest.mark.skipif(
+    not SQLALCHEMY_2, reason="SQLAlchemy 1.4 has no // operator"
+)
 
 
 def _numbers(make_engine: EngineFactory, count: int) -> Table:
@@ -145,3 +159,100 @@ def test_cached_tablesample_uses_current_percent_and_seed(
             assert (
                 conn.execute(select(sample.c.n).order_by(sample.c.n)).all() == expected
             )
+
+
+def test_division_is_not_integer_division(make_engine: EngineFactory) -> None:
+    numbers = _numbers(make_engine, 8)
+    n = numbers.c.n
+    with make_engine("duckdb:///:memory:").connect() as conn:
+        query = select(literal(7) / 2, literal(7) / 2.0, literal(1) / (literal(1) / 4))
+        assert tuple(conn.execute(query).one()) == (3.5, 3.5, 4.0)
+        numbers.create(conn, checkfirst=True)
+        conn.execute(insert(numbers), [{"n": value} for value in range(8, 12)])
+        assert conn.scalar(select(func.sum(n) / func.count(n))) == 9.5
+
+
+def test_exact_decimal_division_with_bound_operands(
+    make_engine: EngineFactory,
+) -> None:
+    engine = make_engine("duckdb:///:memory:", exact_decimal_division=True)
+    left = cast(Decimal("10.00"), Numeric(10, 2))
+    right = cast(Decimal("3"), Numeric(3, 0))
+    with engine.connect() as conn:
+        quotient = conn.scalar(select(left / right).where(literal(1) == 1))
+        assert quotient == Decimal("3.3333333333333333")
+
+
+@needs_floor_division
+@pytest.mark.parametrize("literal_binds", [False, True])
+def test_integer_floor_division_is_exact(
+    make_engine: EngineFactory, literal_binds: bool
+) -> None:
+    values = [0, 1, 7, -7, 2**53 + 1, -(2**53) - 1, 2**62 + 1, -(2**62) - 1]
+    divisors = [1, -1, 2, -2, 3, -3, 10**9 + 7]
+    engine = make_engine("duckdb:///:memory:")
+    metadata = MetaData()
+    numbers = Table(
+        "numbers",
+        metadata,
+        Column("a", BigInteger),
+        Column("b", BigInteger),
+        Column("small", Integer),
+    )
+    metadata.create_all(engine)
+    pairs = [(a, b) for a in values for b in divisors]
+    kwargs = {"literal_binds": literal_binds}
+    with engine.begin() as conn:
+        conn.execute(insert(numbers), [{"a": a, "b": b, "small": 5} for a, b in pairs])
+        a, b = numbers.c.a, numbers.c.b
+        rows = conn.execute(select(a, b, a // b)).all()
+        assert [(x, y, x // y) for x, y, _ in rows] == [tuple(row) for row in rows]
+        assert all(type(row[2]) is int for row in rows)
+
+        for divisor in divisors:
+            stmt = select(a, a // divisor, a - 1 - (a // divisor) * divisor)
+            sql = str(stmt.compile(engine, compile_kwargs=kwargs))
+            result = conn.exec_driver_sql(sql) if literal_binds else conn.execute(stmt)
+            for value, quotient, remainder in result:
+                assert quotient == value // divisor
+                assert remainder == value % divisor - 1
+
+        nested = select((numbers.c.small * 3 - 50) // 4 // 3).limit(1)
+        assert conn.scalar(nested) == (5 * 3 - 50) // 4 // 3
+        assert conn.scalar(select(a // 0).limit(1)) is None
+
+
+@needs_floor_division
+def test_floor_division_evaluates_sequences_once(make_engine: EngineFactory) -> None:
+    engine = make_engine("duckdb:///:memory:")
+    sequence = Sequence("ids", start=10)
+    with engine.begin() as conn:
+        sequence.create(conn)
+        assert conn.scalar(select(sequence.next_value() // 5)) == 2
+        assert conn.scalar(select(sequence.next_value())) == 11
+        by_name = func.NEXTVAL("ids", type_=Integer)
+        assert conn.scalar(select(by_name // 5)) == 2
+        assert conn.scalar(select(sequence.next_value())) == 13
+
+
+@needs_floor_division
+def test_floor_division_of_a_custom_function(make_engine: EngineFactory) -> None:
+    class Seven(FunctionElement):  # type: ignore[type-arg]
+        type = Integer()
+        inherit_cache = True
+
+    @compiles(Seven)
+    def render(element: Seven, compiler: Any, **kw: Any) -> str:
+        return "7"
+
+    with make_engine("duckdb:///:memory:").connect() as conn:
+        assert conn.scalar(select(Seven() // 2)) == 3
+
+
+@needs_floor_division
+def test_floor_division_of_grouped_buckets(make_engine: EngineFactory) -> None:
+    numbers = _numbers(make_engine, 10)
+    bucket = numbers.c.n // 4
+    stmt = select(bucket, func.count()).group_by(bucket).order_by(bucket)
+    with numbers.info["engine"].connect() as conn:
+        assert [tuple(row) for row in conn.execute(stmt)] == [(0, 4), (1, 4), (2, 2)]
