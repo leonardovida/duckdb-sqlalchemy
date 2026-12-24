@@ -35,6 +35,7 @@ SQLAlchemy dialects.
 | `FixedArray` | `TYPE[N]` | Fixed-size array (`FixedArray(item_type, size)`) |
 | `Variant` | VARIANT | Semi-structured variant values (DuckDB 1.5+) |
 | `Geometry` | GEOMETRY | Spatial geometry values, with an optional `crs` such as `Geometry("OGC:CRS84")` |
+| `Geography` | GEOGRAPHY | Geography values (DuckDB 2.1+) |
 
 `Struct` fields and `Map` keys and values run their declared SQLAlchemy Python
 bind and result processors, recursively through nested containers. This includes

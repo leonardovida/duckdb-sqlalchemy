@@ -238,6 +238,10 @@ def _generated_column_expression(
     return None
 
 
+# DuckDB 2.1 makes the collation part of the type.
+_COLLATED_VARCHAR_RE = re.compile(r"VARCHAR\('((?:[^']|'')*)'\)")
+
+
 def _column_collation(table_sql: str, column_name: str) -> Optional[str]:
     """The collation of a VARCHAR column in a CREATE TABLE statement, if any."""
     quoted = '"' + column_name.replace('"', '""') + '"'
@@ -362,6 +366,8 @@ class ReflectionDialect(PGDialect_psycopg2):
             SELECT database_name, schema_name AS nspname
             FROM duckdb_schemas()
             WHERE schema_name <> 'pg_catalog'
+            AND (database_name <> 'system'
+                 OR schema_name IN ('main', 'information_schema'))
             ORDER BY database_name, nspname
             """
         rs = connection.execute(text(s))
@@ -1210,6 +1216,10 @@ class ReflectionDialect(PGDialect_psycopg2):
         elif upper.startswith("GEOMETRY(") and normalized.endswith("')"):
             crs = normalized[normalized.index("'") + 1 : -2].replace("''", "'")
             reflected = Geometry(crs)
+        elif _COLLATED_VARCHAR_RE.fullmatch(normalized):
+            # COLLATE is only valid on a column, so an element or a field of a
+            # nested type cannot keep it.
+            reflected = sqltypes.String()
         elif upper == "TIMESTAMPTZ_NS":
             reflected = TimestampTzNs()
         elif upper in {"TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"}:
@@ -1354,6 +1364,9 @@ class ReflectionDialect(PGDialect_psycopg2):
                 _fold(row["table_name"]),
                 row["column_name"],
             )
+            collated = _COLLATED_VARCHAR_RE.fullmatch(row["data_type"])
+            if collated is not None:
+                collations[key] = collated.group(1).replace("''", "'")
             if key in collations:
                 column["type"] = sqltypes.String(collation=collations[key])
             expression = generated.get(key)

@@ -44,6 +44,7 @@ from ._supports import SQLALCHEMY_2, duckdb_version
 from .datatypes import (
     DuckDBInteger,
     FixedArray,
+    Geography,
     Geometry,
     Map,
     Struct,
@@ -780,6 +781,7 @@ _SCALAR_DUCKDB_TYPES = (
     TimestampTzNs,
     TimeNs,
     Variant,
+    Geography,
     Geometry,
 )
 
