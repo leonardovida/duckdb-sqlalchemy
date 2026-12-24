@@ -17,6 +17,7 @@ preserved from the upstream project for historical context.
 - Accept settings of DuckDB's bundled extensions in the engine config and the URL, such as `TimeZone` and `binary_as_string`, and settings that need an open connection, such as `log_query_path`. Connecting failed with `the icu extension needs to be loaded` or `can only be set when a context is present`.
 - Keep every digit of integers beyond 64 bits on DuckDB 1.3 and 1.4. Its Python client passes them as `DOUBLE`, so `HUGEINT` columns stored rounded values without an error.
 - Create tables with `BIT` columns on DuckDB 1.3 and 1.4. Reflected `BIT` columns were rendered as `BIT(1)`, which these versions reject.
+- Read `postgresql.UUID(as_uuid=True)` columns on SQLAlchemy 1.4. Results raised `AttributeError: 'UUID' object has no attribute 'replace'`.
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 

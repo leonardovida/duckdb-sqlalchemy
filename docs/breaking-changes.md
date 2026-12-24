@@ -25,6 +25,7 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 - **Settings of bundled extensions in the engine config**. `TimeZone`, the Parquet options and `log_query_path` work in `connect_args={"config": ...}` and in URLs. Connecting raised an error before. Connect event listeners that ran `SET` for them can be removed.
 - **Large integers on DuckDB 1.3 and 1.4**. Integers below -2^63 or above 2^64 - 1 are passed as `HUGEINT` or `UHUGEINT` instead of `DOUBLE`. `HUGEINT` and `DECIMAL` columns loaded in smaller INSERTs can hold rounded values, for example 18446744073709551616 for 18446744073709551617. Reload such values from the source.
 - **`BIT` columns have no length in DDL**. `BIT(8)` and reflected `BIT` columns compile to `BIT`, as DuckDB has one type for any length. DuckDB 1.3 and 1.4 rejected the length, and later versions ignore it. Update tests that compare the generated DDL.
+- **`postgresql.UUID(as_uuid=True)` on SQLAlchemy 1.4**. Columns of this type return `uuid.UUID` objects. Reading them raised `AttributeError` before. Workarounds that use `as_uuid=False` can stay.
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
