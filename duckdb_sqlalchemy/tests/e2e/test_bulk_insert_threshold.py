@@ -115,6 +115,27 @@ def test_fast_path_and_ordinary_inserts_store_identical_rows(
     assert [dict(row) for row in stored[:50]] == [_row(i) for i in range(50)]
 
 
+@pytest.mark.skipif(
+    sqlalchemy.__version__.startswith("1."),
+    reason="SQLAlchemy 1.4 sends these INSERTs through executemany()",
+)
+@pytest.mark.parametrize("rows, page_size", [(250, 100), (200, 100), (100, 100)])
+def test_rowcount_adds_up_the_pages_of_an_insert(
+    rows: int, page_size: int, db_path: Path, make_engine: EngineFactory
+) -> None:
+    engine = make_engine(db_path)
+    items = Table("items", MetaData(), Column("id", Integer), Column("name", String))
+    items.create(engine)
+    values = [{"id": i, "name": str(i)} for i in range(rows)]
+
+    with engine.begin() as conn:
+        paged = conn.execution_options(insertmanyvalues_page_size=page_size)
+        assert paged.execute(insert(items), values).rowcount == rows
+        # A cached statement starts counting from zero again.
+        assert paged.execute(insert(items), values[:-1]).rowcount == rows - 1
+        assert conn.scalar(select(func.count()).select_from(items)) == 2 * rows - 1
+
+
 def test_fast_path_rolls_back_with_the_transaction(
     make_engine: EngineFactory, register_calls: List[bool]
 ) -> None:

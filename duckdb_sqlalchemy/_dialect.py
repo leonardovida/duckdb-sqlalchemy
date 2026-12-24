@@ -824,6 +824,8 @@ class Dialect(ReflectionDialect):
         except duckdb.Error as exc:
             self._add_hint(exc, cursor.connection)
             raise
+        if isinstance(context, DuckDBExecutionContext):
+            context._add_page_rowcount(cursor)
 
     def do_execute_no_params(
         self, cursor: Any, statement: str, context: Optional[Any] = None
