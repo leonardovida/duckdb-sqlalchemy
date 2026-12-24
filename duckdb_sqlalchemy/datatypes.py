@@ -654,6 +654,13 @@ class Geometry(TypeEngine):
         self.crs = crs
 
 
+class Geography(TypeEngine):
+    """Represents the GEOGRAPHY type of DuckDB 2.1 and later."""
+
+    __visit_name__ = "geography"
+    cache_ok = True
+
+
 ISCHEMA_NAMES: Dict[str, Any] = {
     "bignum": VarInt if IS_GT_1 else sqltypes.Numeric,
     "hugeint": HugeInteger,
@@ -684,6 +691,7 @@ ISCHEMA_NAMES: Dict[str, Any] = {
     "bool": sqltypes.BOOLEAN,
     "variant": Variant,
     "geometry": Geometry,
+    "geography": Geography,
     "varchar": String,
 }
 if IS_GT_1:
@@ -764,6 +772,15 @@ def visit_geometry(
     render = sqltypes.String().literal_processor(compiler.dialect)
     assert render is not None
     return f"GEOMETRY({render(instance.crs)})"
+
+
+@compiles(Geography, "duckdb")  # type: ignore[misc]
+def visit_geography(
+    instance: Geography,
+    compiler: PGTypeCompiler,
+    **kw: Any,
+) -> str:
+    return "GEOGRAPHY"
 
 
 def struct_or_union(

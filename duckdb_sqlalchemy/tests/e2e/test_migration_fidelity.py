@@ -137,7 +137,9 @@ def test_rebuild_keeps_untouched_columns(make_engine: EngineFactory) -> None:
         )
         _operations(connection).alter_column("t", "s", nullable=False)
         sql = _table_sql(connection, "t")
-        assert "email VARCHAR COLLATE nocase" in sql
+        # DuckDB 2.1 writes VARCHAR('nocase'), earlier versions COLLATE nocase.
+        email = sa.inspect(connection).get_columns("t")[2]
+        assert (email["name"], email["type"].collation) == ("email", "nocase")
         assert "sec TIMESTAMP_S" in sql and "ms TIMESTAMP_MS" in sql
         assert '{"a":1}' in sql and "^(?:a|b)$" in sql
         query = text("SELECT count(*) FROM t WHERE email = 'leo'")
@@ -350,6 +352,30 @@ def test_expression_defaults_compare_by_meaning(
         # Text DuckDB cannot parse is a change and leaves the transaction usable.
         broken = _changes(connection, column("1 +"), compare_server_default=True)
         assert [change[0][0] for change in broken] == ["modify_default"]
+
+
+def test_collated_columns_create_again(make_engine: EngineFactory) -> None:
+    engine = make_engine("duckdb://")
+    with engine.connect() as connection:
+        _run(
+            connection,
+            "CREATE TABLE t (a VARCHAR COLLATE nocase, "
+            "b VARCHAR COLLATE nocase.noaccent DEFAULT 'x' NOT NULL, c VARCHAR)",
+        )
+        nested = DUCKDB_2
+        if nested:
+            _run(
+                connection,
+                "CREATE TABLE n (a VARCHAR('nocase')[], s STRUCT(f VARCHAR('nocase')))",
+            )
+        metadata = MetaData()
+        metadata.reflect(connection)
+        before = _table_sql(connection, "t")
+        metadata.drop_all(connection)
+        # COLLATE does not fit inside a nested type, so those lose the collation.
+        metadata.create_all(connection)
+        assert _table_sql(connection, "t") == before
+        assert sa.inspect(connection).has_table("n") is nested
 
 
 @pytest.mark.skipif(not DUCKDB_2, reason="GEOMETRY is part of DuckDB 2.0")
