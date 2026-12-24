@@ -19,6 +19,7 @@ preserved from the upstream project for historical context.
 - Create tables with `BIT` columns on DuckDB 1.3 and 1.4. Reflected `BIT` columns were rendered as `BIT(1)`, which these versions reject.
 - Read `postgresql.UUID(as_uuid=True)` columns on SQLAlchemy 1.4. Results raised `AttributeError: 'UUID' object has no attribute 'replace'`.
 - Divide with `/` on SQLAlchemy 1.4. Every such expression raised `AttributeError: 'super' object has no attribute 'visit_truediv_binary'`. Exact decimal division also accepts bound values there.
+- Keep the digits of `Numeric` expressions that DuckDB computes in `DOUBLE`. SQLAlchemy gives `a / b` the type of one operand, and the result was rounded to that scale, so `21.03 / 100` could return `Decimal("0")`.
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
