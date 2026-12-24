@@ -22,6 +22,7 @@ preserved from the upstream project for historical context.
 - Alembic autogenerate with `compare_server_default=True` recognizes unchanged defaults that DuckDB stores in another form, such as `[1, 2]`, `DATE '2026-01-01'`, `INTERVAL 1 DAY` and `CASE` expressions. It reported them as changed on every run. [#287](https://github.com/leonardovida/duckdb-sqlalchemy/pull/287)
 - Compare `Interval` and other `TypeDecorator` columns in Alembic autogenerate on SQLAlchemy 1.4, which failed with `object has no attribute 'impl_instance'`. [#287](https://github.com/leonardovida/duckdb-sqlalchemy/pull/287)
 - Reflection reads the DuckDB 2.1 prereleases. Collated columns, which DuckDB 2.1 writes as `VARCHAR('nocase')`, keep their collation, `GEOGRAPHY` columns reflect as the new `duckdb_sqlalchemy.datatypes.Geography`, and `get_schema_names()` leaves out DuckDB's new internal schemas `system.collations`, `system.compression` and `system.encodings`. [#288](https://github.com/leonardovida/duckdb-sqlalchemy/pull/288)
+- Inserts of 1000 rows or more that go through pandas work with pandas 3 on DuckDB 1.3. They failed with `Data type 'str' not recognized` when a batch held text next to values Arrow cannot hold, such as UBIGINT values above the BIGINT range. [#289](https://github.com/leonardovida/duckdb-sqlalchemy/pull/289)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 
