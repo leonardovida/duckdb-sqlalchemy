@@ -1,7 +1,7 @@
 """Execution context: execution options, RETURNING rows and Arrow results."""
 
 import warnings
-from typing import TYPE_CHECKING, Any, Dict, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Optional, Sequence, Tuple
 
 from sqlalchemy.dialects.postgresql import base as _pg_base
 from sqlalchemy.engine.default import DefaultExecutionContext
@@ -47,6 +47,18 @@ def _normalize_execution_options(execution_options: Dict[str, Any]) -> Dict[str,
 
 
 class DuckDBExecutionContext(_PGExecutionContext):
+    # Rows written by the insertmanyvalues pages that ran so far.
+    _pages_rowcount: Optional[int] = None
+
+    def _add_page_rowcount(self, cursor: Any) -> None:
+        """Add up the pages of an INSERT; the cursor only knows the last one."""
+        if (
+            SQLALCHEMY_2
+            and self.execute_style is ExecuteStyle.INSERTMANYVALUES
+            and getattr(cursor, "_is_dml_count", False)
+        ):
+            self._pages_rowcount = (self._pages_rowcount or 0) + cursor.rowcount
+
     def pre_exec(self) -> None:
         super().pre_exec()
         cursor = getattr(self, "cursor", None)
@@ -162,6 +174,8 @@ class DuckDBExecutionContext(_PGExecutionContext):
         ):
             # Count is DuckDB's DML acknowledgement, not a RETURNING result.
             # Preserve rowcount while following SQLAlchemy's non-row contract.
+            if self._pages_rowcount is not None:
+                cursor._dml_rowcount = self._pages_rowcount
             cursor._buffered_description = None
             cursor._buffered_rows.clear()
             cursor._result_consumed()

@@ -123,11 +123,8 @@ MERGE. Core `insert()`, `update()`, and `delete()` statements with `.returning(.
 report the exact number of returned rows, while `text()` statements with
 `RETURNING` report `-1`, as do statements executed through DuckDB's
 `executemany()` (batched UPDATE and DELETE, and `text()` INSERTs). A Core `insert()` with several parameter sets is
-counted in full when it fits in one `insertmanyvalues_page_size` page (1000
-rows by default) or uses the register fast path (`duckdb_copy_threshold`, also
-1000 rows by default). A larger batch that
-[declines the fast path](performance.html#ordinary-and-bulk-inserts) runs in
-pages, and `rowcount` reports the last page only. A `text()` INSERT, UPDATE, DELETE or MERGE without
+counted in full on SQLAlchemy 2, also when it runs in several
+`insertmanyvalues_page_size` pages. A `text()` INSERT, UPDATE, DELETE or MERGE without
 RETURNING also returns DuckDB's one-row `Count` result, which `result.arrow`
 returns as a BIGINT `Count` column with `duckdb_arrow=True`.
 `column.regexp_match(pattern)` compiles to
