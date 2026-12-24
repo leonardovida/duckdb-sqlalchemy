@@ -1,5 +1,6 @@
 """SELECT features that PostgreSQL spells differently from DuckDB."""
 
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -8,9 +9,11 @@ from sqlalchemy import (
     Column,
     Integer,
     MetaData,
+    Numeric,
     Sequence,
     Table,
     bindparam,
+    cast,
     exc,
     func,
     insert,
@@ -158,6 +161,28 @@ def test_cached_tablesample_uses_current_percent_and_seed(
             )
 
 
+def test_division_is_not_integer_division(make_engine: EngineFactory) -> None:
+    numbers = _numbers(make_engine, 8)
+    n = numbers.c.n
+    with make_engine("duckdb:///:memory:").connect() as conn:
+        query = select(literal(7) / 2, literal(7) / 2.0, literal(1) / (literal(1) / 4))
+        assert tuple(conn.execute(query).one()) == (3.5, 3.5, 4.0)
+        numbers.create(conn, checkfirst=True)
+        conn.execute(insert(numbers), [{"n": value} for value in range(8, 12)])
+        assert conn.scalar(select(func.sum(n) / func.count(n))) == 9.5
+
+
+def test_exact_decimal_division_with_bound_operands(
+    make_engine: EngineFactory,
+) -> None:
+    engine = make_engine("duckdb:///:memory:", exact_decimal_division=True)
+    left = cast(Decimal("10.00"), Numeric(10, 2))
+    right = cast(Decimal("3"), Numeric(3, 0))
+    with engine.connect() as conn:
+        quotient = conn.scalar(select(left / right).where(literal(1) == 1))
+        assert quotient == Decimal("3.3333333333333333")
+
+
 @needs_floor_division
 @pytest.mark.parametrize("literal_binds", [False, True])
 def test_integer_floor_division_is_exact(
@@ -205,6 +230,9 @@ def test_floor_division_evaluates_sequences_once(make_engine: EngineFactory) -> 
         sequence.create(conn)
         assert conn.scalar(select(sequence.next_value() // 5)) == 2
         assert conn.scalar(select(sequence.next_value())) == 11
+        by_name = func.NEXTVAL("ids", type_=Integer)
+        assert conn.scalar(select(by_name // 5)) == 2
+        assert conn.scalar(select(sequence.next_value())) == 13
 
 
 @needs_floor_division

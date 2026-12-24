@@ -333,16 +333,14 @@ milliseconds, so turn it on where exact results matter more than speed.
 
 ### Floor division
 
-`a // b` compiles to `FLOOR(a / b)`, including for two integer columns. DuckDB
-computes `a / b` in `DOUBLE`, so the result is a `DOUBLE`, and it is inexact once
-an operand or the quotient is larger than 2**53 (9,007,199,254,740,992). For
-example `9007199254740993 // 1` returns `9007199254740992.0`. The result rounds
-toward negative infinity like Python, so `-5 // 2` is `-3`.
+`a // b` on two integer expressions divides integers exactly and returns `int`.
+The result rounds toward negative infinity like Python, so `-5 // 2` is `-3`,
+and division by zero returns `NULL`. SQLAlchemy 1.4 has no `//` operator.
 
-For exact integer results on large values, use DuckDB's integer division
-operator, which truncates toward zero (`-5 // 2` is `-2` there), through
-`a.op("//")(b)`, or cast the operands to `Numeric` with
-`exact_decimal_division=True`.
+Other operands, including `UHUGEINT` and `VarInt`, compile to `FLOOR(a / b)`.
+DuckDB computes that in `DOUBLE`, so it is inexact once an operand or the
+quotient is larger than 2**53 (9,007,199,254,740,992). The same applies to
+operands that call a sequence or `random()`, which can be evaluated only once.
 
 ## Auto-increment columns
 

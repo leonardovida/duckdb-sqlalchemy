@@ -223,6 +223,9 @@ class DuckDBCompiler(PGCompiler):
             exact = self._exact_decimal_division(binary, **kw)
             if exact is not None:
                 return exact
+        if not SQLALCHEMY_2:
+            # 1.4 renders the operator itself and has no method to call.
+            return self._generate_generic_binary(binary, " / ", **kw)
         return super().visit_truediv_binary(binary, operator, **kw)
 
     def visit_floordiv_binary(self, binary: Any, operator: Any, **kw: Any) -> str:
@@ -264,17 +267,26 @@ class DuckDBCompiler(PGCompiler):
         if integer_digits > 22:
             return None
         scale = min(max(s1, s2, 16), 38 - integer_digits)
-        numerator = "(%s * CAST(%d AS HUGEINT))" % (
-            self._unscaled_decimal(binary.left, left, **kw),
-            10 ** (scale + s2 - s1),
-        )
-        # NULLIF keeps division by zero NULL: DuckDB 2.0 raises on `x // 0`.
-        divisor = "nullif(%s, 0)" % self._unscaled_decimal(binary.right, right, **kw)
-        quotient = f"({numerator} // {divisor})"
-        remainder = f"({numerator} - {quotient} * {divisor})"
+        factor = 10 ** (scale + s2 - s1)
+
+        # Each use is processed again, as in _between_symmetric.
+        def numerator() -> str:
+            unscaled = self._unscaled_decimal(binary.left, left, **kw)
+            return f"({unscaled} * CAST({factor} AS HUGEINT))"
+
+        def divisor() -> str:
+            # NULLIF keeps division by zero NULL: DuckDB 2.0 raises on `x // 0`.
+            unscaled = self._unscaled_decimal(binary.right, right, **kw)
+            return f"nullif({unscaled}, 0)"
+
+        def quotient() -> str:
+            return f"({numerator()} // {divisor()})"
+
         rounded = (
-            f"{quotient} + CASE WHEN abs({remainder}) >= (abs({divisor}) + 1) >> 1 "
-            f"THEN sign({numerator}) * sign({divisor}) ELSE 0 END"
+            f"{quotient()} + CASE WHEN "
+            f"abs(({numerator()} - {quotient()} * {divisor()})) "
+            f">= (abs({divisor()}) + 1) >> 1 "
+            f"THEN sign({numerator()}) * sign({divisor()}) ELSE 0 END"
         )
         unit = f"CAST('{decimal.Decimal(1).scaleb(-scale):f}' AS DECIMAL(38, {scale}))"
         return f"(CAST({rounded} AS DECIMAL(38, 0)) * {unit})"
@@ -304,7 +316,8 @@ def _divides_integers(binary: Any) -> bool:
         # The exact form repeats its operands, which must not change in between.
         for element in visitors.iterate(operand):
             if isinstance(element, FunctionElement) and (
-                getattr(element, "name", None) in ("next_value", "nextval", "random")
+                str(getattr(element, "name", "")).lower()
+                in ("next_value", "nextval", "random")
             ):
                 return False
     return True
