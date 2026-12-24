@@ -307,6 +307,10 @@ Generic `Float()` and `Float(precision > 24)` compile to `DOUBLE` (64 bits);
 `REAL` and `Float(24)` use 32 bits. Existing FLOAT columns retain their original
 precision until explicitly migrated.
 
+A `Numeric` expression that DuckDB computes in `DOUBLE`, such as `a / b`, comes
+back as a `Decimal` with 10 fractional digits, or with the scale of its type when
+that is larger. `Numeric(decimal_return_scale=...)` sets another number.
+
 ### Decimal division
 
 DuckDB divides `DECIMAL` values in `DOUBLE`, so `Numeric` division can come back

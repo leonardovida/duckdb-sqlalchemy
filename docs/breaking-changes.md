@@ -27,6 +27,7 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 - **`BIT` columns have no length in DDL**. `BIT(8)` and reflected `BIT` columns compile to `BIT`, as DuckDB has one type for any length. DuckDB 1.3 and 1.4 rejected the length, and later versions ignore it. Update tests that compare the generated DDL.
 - **`postgresql.UUID(as_uuid=True)` on SQLAlchemy 1.4**. Columns of this type return `uuid.UUID` objects. Reading them raised `AttributeError` before. Workarounds that use `as_uuid=False` can stay.
 - **Division on SQLAlchemy 1.4**. `a / b` compiles. It raised `AttributeError` before. Replace workarounds such as `a.op("/")(b)` if you want the `Numeric` result type.
+- **Decimal results computed in DOUBLE**. `Numeric` expressions such as `a / b` return at least 10 fractional digits, for example `Decimal("3.3333333333")` for `10.00 / 3`. They were rounded to the scale of one operand before, here `Decimal("3.33")`, or `Decimal("3")` for a scale of 0. `DECIMAL` results do not change. Round in SQL with `cast(a / b, Numeric(10, 2))`, or set `Numeric(10, 2, decimal_return_scale=2)` on the expression's type to keep the old result.
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 

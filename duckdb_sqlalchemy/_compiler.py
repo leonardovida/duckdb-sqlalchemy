@@ -379,12 +379,19 @@ class DuckDBNumeric(sqltypes.Numeric):
 
         return process
 
+    def _float_scale(self) -> int:
+        # DECIMAL values never get here. A DOUBLE is mostly the result of `a / b`,
+        # which SQLAlchemy gives the type of one operand. Its scale can be 0.
+        if self.decimal_return_scale is not None:
+            return self.decimal_return_scale
+        return max(self.scale or 0, self._default_decimal_return_scale)
+
     def result_processor(self, dialect: Any, coltype: object) -> Any:
         if not self.asdecimal:
             return processors.to_float
         float_to_decimal = processors.to_decimal_processor_factory(
             decimal.Decimal,
-            self._effective_decimal_return_scale,
+            self._float_scale(),
         )
 
         def process(value: Any) -> Any:
