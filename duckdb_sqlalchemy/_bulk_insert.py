@@ -478,6 +478,14 @@ def _restore_nullable_integers(
             frame[name] = pd.array(values, dtype="Int64")
 
 
+def _store_strings_as_objects(pd: Any, frame: Any, column_names: Sequence[str]) -> None:
+    # DuckDB before 1.4 cannot scan the string dtype that pandas 3 infers.
+    for name in column_names:
+        if isinstance(frame[name].dtype, pd.StringDtype):
+            values = frame[name].astype(object)
+            frame[name] = values.where(values.notna(), None)
+
+
 def build_bulk_insert_dataframe(
     rows: Sequence[Any], column_names: Sequence[str]
 ) -> Any:
@@ -524,6 +532,8 @@ def build_bulk_insert_dataframe(
         else:
             frame = pd.DataFrame(rows, columns=cast(Any, column_names))
         _restore_nullable_integers(pd, frame, rows, column_names)
+        if duckdb_version.release < (1, 4):
+            _store_strings_as_objects(pd, frame, column_names)
         return frame
     except Exception:
         return None
