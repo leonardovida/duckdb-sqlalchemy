@@ -140,6 +140,16 @@ def _register_filesystem(conn: Any, database: str, filesystem: Any) -> None:
         _registered_filesystems[key] = filesystem
 
 
+class _LegacyUUID(UUID):
+    """The PostgreSQL UUID type for SQLAlchemy 1.4, which parses results as text."""
+
+    cache_ok = True
+
+    def result_processor(self, dialect: Any, coltype: Any) -> None:
+        # DuckDB returns uuid.UUID objects.
+        return None
+
+
 def _load_extension(conn: Any, name: str) -> None:
     """Load an extension, installing it first as DuckDB's autoloading does."""
     try:
@@ -213,7 +223,7 @@ class Dialect(ReflectionDialect):
             sqltypes.JSON.JSONIntIndexType: DuckDBJSONIndex,
             sqltypes.JSON.JSONStrIndexType: DuckDBJSONIndex,
             sqltypes.JSON.JSONPathType: DuckDBJSONPath,
-            UUID: UUID,
+            UUID: UUID if SQLALCHEMY_2 else _LegacyUUID,
         },
     )
     if SQLALCHEMY_2:
