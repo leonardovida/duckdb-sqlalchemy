@@ -13,11 +13,13 @@ from sqlalchemy.dialects.postgresql import INTERVAL
 from sqlalchemy.dialects.postgresql.base import PGCompiler
 from sqlalchemy.exc import CompileError
 from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql import visitors
 from sqlalchemy.sql.elements import BindParameter, Cast, ColumnClause
+from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.selectable import CompoundSelect, Select, TableClause, TableSample
 
 from ._supports import SQLALCHEMY_2, SQLALCHEMY_VERSION, processors
-from .datatypes import DuckDBInteger, _process_decimal_bind
+from .datatypes import DuckDBInteger, UHugeInteger, VarInt, _process_decimal_bind
 
 
 def _json_pointer(value: Any) -> str:
@@ -223,6 +225,25 @@ class DuckDBCompiler(PGCompiler):
                 return exact
         return super().visit_truediv_binary(binary, operator, **kw)
 
+    def visit_floordiv_binary(self, binary: Any, operator: Any, **kw: Any) -> str:
+        if not _divides_integers(binary):
+            return super().visit_floordiv_binary(binary, operator, **kw)
+        # FLOOR(a / b) divides in DOUBLE, which rounds beyond 2**53. DuckDB's
+        # integer division is exact but truncates, so negative quotients with
+        # a remainder are one too high. NULLIF: DuckDB 2.0 raises on `x // 0`.
+        # Each use is processed again, as in _between_symmetric.
+        left, right = binary.left, binary.right
+        quotient, remainder = (
+            f"{function}({self.process(left, **kw)}, "
+            f"nullif({self.process(right, **kw)}, 0))"
+            for function in ("divide", "mod")
+        )
+        return (
+            f"({quotient} - CASE WHEN {remainder} <> 0 "
+            f"AND (({self.process(left, **kw)}) < 0) <> "
+            f"(({self.process(right, **kw)}) < 0) THEN 1 ELSE 0 END)"
+        )
+
     def _exact_decimal_division(self, binary: Any, **kw: Any) -> Optional[str]:
         # DuckDB divides DECIMALs in DOUBLE. With declared precision and
         # scale on both sides, divide the unscaled HUGEINTs instead and round
@@ -271,6 +292,22 @@ class DuckDBCompiler(PGCompiler):
             f"CAST(replace(CAST(CAST({value} AS DECIMAL({precision}, {scale})) "
             f"AS VARCHAR), '.', '') AS HUGEINT)"
         )
+
+
+def _divides_integers(binary: Any) -> bool:
+    for operand in (binary.left, binary.right):
+        # DuckDB divides UHUGEINT and BIGNUM in DOUBLE.
+        if operand.type._type_affinity is not sqltypes.Integer or isinstance(
+            operand.type, (UHugeInteger, VarInt)
+        ):
+            return False
+        # The exact form repeats its operands, which must not change in between.
+        for element in visitors.iterate(operand):
+            if isinstance(element, FunctionElement) and (
+                getattr(element, "name", None) in ("next_value", "nextval", "random")
+            ):
+                return False
+    return True
 
 
 def _exact_decimal_operand(element: Any) -> Optional[Tuple[int, int, bool]]:
