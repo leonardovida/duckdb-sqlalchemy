@@ -19,6 +19,7 @@ from duckdb_sqlalchemy import (
     create_motherduck_engine,
     table_function,
 )
+from duckdb_sqlalchemy.config import set_only_config
 from duckdb_sqlalchemy.motherduck import append_query_to_database
 
 from .conftest import EngineFactory
@@ -269,3 +270,44 @@ def test_catalog_conflict_has_its_own_hint(
             second.execute(text("CREATE TABLE t (a INT)"))
     assert error.value.orig is not None
     assert "created, altered or dropped" in error.value.orig.__notes__[0]
+
+
+@pytest.mark.parametrize(
+    "extra", [{}, {"autoload_known_extensions": False}, {"lock_configuration": True}]
+)
+def test_settings_of_bundled_extensions(
+    make_engine: EngineFactory, db_path: Path, extra: dict[str, Any]
+) -> None:
+    config = {"TimeZone": "America/Lima", "binary_as_string": True, "threads": 2}
+    engine = make_engine(db_path, connect_args={"config": {**config, **extra}})
+    # Each connection of the pool needs its own TimeZone.
+    with engine.connect() as first, engine.connect() as second:
+        for connection in (first, second):
+            assert _setting(connection, "TimeZone") == "America/Lima"
+            assert _setting(connection, "binary_as_string") is True
+            assert _setting(connection, "threads") == 2
+            local = text("SELECT CAST(TIMESTAMPTZ '2024-01-01 12:00:00+00' AS VARCHAR)")
+            assert connection.scalar(local) == "2024-01-01 07:00:00-05"
+
+
+def test_time_zone_in_the_url(make_engine: EngineFactory) -> None:
+    engine = make_engine("duckdb:///:memory:?timezone=America/Lima")
+    with engine.connect() as connection:
+        assert _setting(connection, "TimeZone") == "America/Lima"
+
+
+def test_query_log_path(make_engine: EngineFactory, tmp_path: Path) -> None:
+    log = tmp_path / "it's 100%.log"
+    engine = make_engine(
+        "duckdb:///:memory:", connect_args={"config": {"log_query_path": str(log)}}
+    )
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 42 AS logged"))
+    engine.dispose()
+    assert "SELECT 42 AS logged" in log.read_text()
+
+
+def test_motherduck_settings_stay_in_the_connect_call() -> None:
+    error = duckdb.InvalidInputException("the icu extension needs to be loaded")
+    settings = {"motherduck_token": "secret", "TimeZone": "America/Lima"}
+    assert set_only_config(error, settings) == {"TimeZone"}
