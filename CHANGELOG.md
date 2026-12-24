@@ -14,6 +14,7 @@ preserved from the upstream project for historical context.
 - Return exact results from integer floor division (`//`). Quotients above 2^53 were rounded, for example `9007199254740993 // 1` returned `9007199254740992.0`.
 - Bind `datetime.time` values with a negative UTC offset, such as `-03:00`, also inside lists and dictionaries. DuckDB rejected them with `Failed to convert 'tzinfo' object`.
 - Keep tables and columns apart whose names differ only in the case of a letter outside A to Z, such as `"Ä"` and `"ä"`. Reflection mixed their columns and keys. Generated columns of tables with names such as `"ΑΣ"` or `"İx"` are recognized.
+- Accept settings of DuckDB's bundled extensions in the engine config and the URL, such as `TimeZone` and `binary_as_string`, and settings that need an open connection, such as `log_query_path`. Connecting failed with `the icu extension needs to be loaded` or `can only be set when a context is present`.
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
