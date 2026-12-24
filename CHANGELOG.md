@@ -8,6 +8,10 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+### Bug Fixes
+
+- Reflect primary keys, foreign keys and unique constraints whose column names are written in another case than the columns. Reflection dropped such primary keys, and `metadata.create_all()` failed on such foreign keys.
+
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
 ### Highlights
