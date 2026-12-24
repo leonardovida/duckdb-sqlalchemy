@@ -251,6 +251,9 @@ DuckDB does not support these, so the statements SQLAlchemy emits for them fail:
   [Alembic integration](alembic.html) for a batch-mode workaround
 - `ON DELETE` and `ON UPDATE` actions, and deleting a parent row in the same
   transaction as its children. See [foreign keys](orm.html#foreign-keys)
+- `contains()` and `contained_by()` on `postgresql.JSONB`. Compare the members
+  you need, such as `data["status"].as_string() == "open"`, or call
+  `func.json_contains(data, value)`, which also finds the value in nested levels
 - partial indexes (`postgresql_where=`) and PostgreSQL index types
   (`postgresql_using=`). Plain and unique indexes work
 
@@ -267,6 +270,8 @@ DuckDB does not support these, so the statements SQLAlchemy emits for them fail:
   of 2048 rows with `system`, so use `tablesample(table, func.bernoulli(n))`
   for small tables
 - `a.bitwise_xor(b)` compiles to `xor(a, b)`
+- `has_key()`, `has_any()` and `has_all()` on `postgresql.JSONB` compile to DuckDB's
+  list and JSON functions, with the same results as in PostgreSQL
 
 DuckDB requires constants for percentages and sample seeds. The dialect
 renders them when you execute the query, so you can reuse a statement with

@@ -41,6 +41,14 @@ _HINTS = tuple(
             "olap.html#query-files-and-choose-a-result-format",
         ),
         (
+            r"argument types '(?:@>|<@)\(JSON",
+            "DuckDB has no containment operator for JSON. Compare the members "
+            'you need, for example column["status"].as_string() == "open", or call '
+            "func.json_contains(column, value), which also finds the value in "
+            "nested levels.",
+            "types-and-caveats.html#unsupported-statements",
+        ),
+        (
             r"same database file with a different configuration",
             "This process already has the file open with other settings. Reuse "
             "that engine, give both engines the same config and read_only "

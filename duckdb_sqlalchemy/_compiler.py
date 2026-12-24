@@ -69,6 +69,14 @@ class _SampleNumber(sqltypes.TypeDecorator):
         return str(number)
 
 
+# DuckDB list functions for PostgreSQL's key tests on JSONB.
+_JSON_KEY_FUNCTIONS = {
+    "?": "list_contains",
+    "?|": "list_has_any",
+    "?&": "list_has_all",
+}
+
+
 class DuckDBCompiler(PGCompiler):
     @util.memoized_property
     def _constant_binds(self) -> Set[str]:
@@ -127,6 +135,45 @@ class DuckDBCompiler(PGCompiler):
         self, binary: Any, operator: Any, _cast_applied: bool = False, **kw: Any
     ) -> str:
         return self._json_extract(binary, **kw)
+
+    def visit_custom_op_binary(self, element: Any, operator: Any, **kw: Any) -> str:
+        if isinstance(element.left.type, sqltypes.JSON):
+            if operator.opstring == "#>>":
+                return (
+                    f"json_extract_string({self.process(element.left, **kw)}, "
+                    f"{self.process(element.right, **kw)})"
+                )
+            if operator.opstring in _JSON_KEY_FUNCTIONS:
+                return self._json_has_keys(element, operator.opstring, **kw)
+        return super().visit_custom_op_binary(element, operator, **kw)
+
+    def _json_has_keys(self, element: Any, opstring: str, **kw: Any) -> str:
+        """PostgreSQL's ``?``, ``?|`` and ``?&``, which DuckDB does not have.
+
+        They look for strings among the keys of an object, the elements of an
+        array or as the whole value. json_contains() also searches the levels
+        below and is no replacement.
+        """
+        function = _JSON_KEY_FUNCTIONS[opstring]
+        kw["eager_grouping"] = True
+
+        # Render every use on its own: SQLAlchemy 1.4 has positional parameters.
+        def document() -> str:
+            return self.process(element.left, **kw)
+
+        def strings() -> str:
+            rendered = self.process(element.right, **kw)
+            return rendered if opstring == "?" else f"CAST({rendered} AS VARCHAR[])"
+
+        keys = f"{function}(json_keys({document()}), {strings()})"
+        members = (
+            f"list_append(json_extract({document()}, '$[*]'), "
+            f"json_extract({document()}, '$'))"
+        )
+        json_strings = f"to_json({strings()})"
+        if opstring != "?":
+            json_strings = f"CAST({json_strings} AS JSON[])"
+        return f"({keys} OR {function}({members}, {json_strings}))"
 
     # DuckDB's ``~`` operator is a full-string match (regexp_full_match) and it
     # has no ``~*``; regexp_matches() searches like PostgreSQL's ``~`` and takes
