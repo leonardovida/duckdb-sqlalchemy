@@ -12,6 +12,7 @@ from numbers import Integral, Real
 from typing import Any, Collection, Iterable, Optional, Sequence, cast
 
 from ._row_shape import infer_mapping_column_keys, rows_use_mapping_shape
+from ._supports import duckdb_version
 
 # Where a column type declares STRUCT fields: None for a LIST item, else the
 # lower-case field name. () is the column itself.
@@ -188,9 +189,23 @@ def _pandas_changes_nested_values(
 
 
 # Arrow and pandas cannot carry these exactly: DECIMAL is at most 38 digits
-# and integers beyond HUGEINT become BIGINT.
+# and integers beyond HUGEINT become BIGINT. Before DuckDB 1.5, the pandas scan
+# reads integers beyond 64 bits as DOUBLE.
 _MAX_DECIMAL_DIGITS = 38
-_MAX_INTEGER = 2**127
+_MIN_INTEGER, _MAX_INTEGER = (
+    (-(2**63), 2**64 - 1)
+    if duckdb_version.release < (1, 5)
+    else (1 - 2**127, 2**127 - 1)
+)
+
+
+def _has_oversized_integer(values: Iterable[Any]) -> bool:
+    return any(
+        _has_oversized_integer(value.values() if isinstance(value, Mapping) else value)
+        if isinstance(value, (Mapping, list, tuple))
+        else _is_integer(value) and not _MIN_INTEGER <= value <= _MAX_INTEGER
+        for value in values
+    )
 
 
 def _decimal_shape(value: Decimal) -> Optional[tuple[int, int]]:
@@ -492,9 +507,7 @@ def build_bulk_insert_dataframe(
                 for value in values
             ):
                 return None
-            if any(
-                _is_integer(value) and abs(value) >= _MAX_INTEGER for value in values
-            ):
+            if _has_oversized_integer(values):
                 return None
             kinds = {type(value) for value in values if value is not None}
             if len(kinds) > 1 and any(hasattr(kind, "dtype") for kind in kinds):
