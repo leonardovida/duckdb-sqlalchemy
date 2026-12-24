@@ -23,7 +23,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.operators import ColumnOperators
 
+from ..._supports import SQLALCHEMY_2
 from .conftest import EngineFactory
+
+needs_floor_division = pytest.mark.skipif(
+    not SQLALCHEMY_2, reason="SQLAlchemy 1.4 has no // operator"
+)
 
 
 def _numbers(make_engine: EngineFactory, count: int) -> Table:
@@ -153,6 +158,7 @@ def test_cached_tablesample_uses_current_percent_and_seed(
             )
 
 
+@needs_floor_division
 @pytest.mark.parametrize("literal_binds", [False, True])
 def test_integer_floor_division_is_exact(
     make_engine: EngineFactory, literal_binds: bool
@@ -191,6 +197,7 @@ def test_integer_floor_division_is_exact(
         assert conn.scalar(select(a // 0).limit(1)) is None
 
 
+@needs_floor_division
 def test_floor_division_evaluates_sequences_once(make_engine: EngineFactory) -> None:
     engine = make_engine("duckdb:///:memory:")
     sequence = Sequence("ids", start=10)
@@ -200,6 +207,7 @@ def test_floor_division_evaluates_sequences_once(make_engine: EngineFactory) -> 
         assert conn.scalar(select(sequence.next_value())) == 11
 
 
+@needs_floor_division
 def test_floor_division_of_a_custom_function(make_engine: EngineFactory) -> None:
     class Seven(FunctionElement):  # type: ignore[type-arg]
         type = Integer()
@@ -213,6 +221,7 @@ def test_floor_division_of_a_custom_function(make_engine: EngineFactory) -> None
         assert conn.scalar(select(Seven() // 2)) == 3
 
 
+@needs_floor_division
 def test_floor_division_of_grouped_buckets(make_engine: EngineFactory) -> None:
     numbers = _numbers(make_engine, 10)
     bucket = numbers.c.n // 4
