@@ -1,6 +1,7 @@
 """Reflection from DuckDB's catalog functions, not the pg_catalog emulation."""
 
 import re
+import string
 from collections import defaultdict
 from inspect import signature
 from types import SimpleNamespace
@@ -64,6 +65,24 @@ _REFLECT_TYPE_TAKES_COLLATION = (
     hasattr(PGDialect, "_reflect_type")
     and "collation" in signature(PGDialect._reflect_type).parameters
 )
+
+
+# DuckDB ignores the case of ASCII letters only when it compares names: the
+# tables "Ä" and "ä" can both exist. str.lower() and lower() also change
+# other letters, and not always to the same result.
+_UPPER, _LOWER = string.ascii_uppercase, string.ascii_lowercase
+_FOLD_TABLE = str.maketrans(_UPPER, _LOWER)
+_FOLDED = f"translate({{}}, '{_UPPER}', '{_LOWER}')"
+
+
+def _fold(name: str) -> str:
+    """Return the form of ``name`` that DuckDB compares."""
+    return name.translate(_FOLD_TABLE)
+
+
+def _same_name(left: str, right: str) -> str:
+    """Return SQL that compares two names as DuckDB does."""
+    return f"{_FOLDED.format(left)} = {_FOLDED.format(right)}"
 
 
 class DuckDBInspector(PGInspector):
@@ -366,7 +385,7 @@ class ReflectionDialect(PGDialect_psycopg2):
             connection.execute(
                 text(
                     "SELECT 1 FROM duckdb_sequences() "
-                    "WHERE lower(sequence_name) = lower(:sequence_name) "
+                    f"WHERE {_same_name('sequence_name', ':sequence_name')} "
                     + where
                     + " LIMIT 1"
                 ),
@@ -424,18 +443,18 @@ class ReflectionDialect(PGDialect_psycopg2):
 
         if table_name is not None:
             # DuckDB resolves names case-insensitively, quoted or not.
-            sql += "AND lower(table_name) = lower(:table_name)\n"
+            sql += f"AND {_same_name('table_name', ':table_name')}\n"
             params.update({"table_name": table_name})
 
         if schema_name is not None:
             # Schema and database names resolve case-insensitively, as tables do.
-            sql += "AND lower(schema_name) = lower(:schema_name)\n"
+            sql += f"AND {_same_name('schema_name', ':schema_name')}\n"
             params.update({"schema_name": schema_name})
             if database_name is None:
                 database_filter = (
                     "database_name = (\n"
                     "    SELECT database_name FROM duckdb_schemas()\n"
-                    "    WHERE lower(schema_name) = lower(:schema_name)\n"
+                    f"    WHERE {_same_name('schema_name', ':schema_name')}\n"
                     "    ORDER BY database_name <> current_database(), database_name\n"
                     "    LIMIT 1\n"
                     ")"
@@ -456,7 +475,7 @@ class ReflectionDialect(PGDialect_psycopg2):
                 )
 
         if database_name is not None:
-            sql += "AND lower(database_name) = lower(:database_name)\n"
+            sql += f"AND {_same_name('database_name', ':database_name')}\n"
             params.update({"database_name": database_name})
 
         return sql, params
@@ -570,7 +589,7 @@ class ReflectionDialect(PGDialect_psycopg2):
                 "(SELECT reflected.* REPLACE (requested.name AS table_name) "
                 f"FROM {relation} AS reflected "
                 "JOIN (SELECT unnest(CAST(:filter_names AS VARCHAR[])) AS name) "
-                "AS requested ON lower(reflected.table_name) = lower(requested.name))"
+                f"AS requested ON {_same_name('reflected.table_name', 'requested.name')})"
             )
             params["filter_names"] = names
         sql = f"""
@@ -711,9 +730,9 @@ class ReflectionDialect(PGDialect_psycopg2):
             spellings = info_cache.setdefault("_duckdb_column_spellings", {})
             for row in rows:
                 name = row["catalog_table_name"]
-                key = (row["database_name"], row["schema_name"], name.lower())
+                key = (row["database_name"], row["schema_name"], _fold(name))
                 column = row["column_name"]
-                spellings.setdefault(key, (name, {}))[1][column.lower()] = column
+                spellings.setdefault(key, (name, {}))[1][_fold(column)] = column
         return rows
 
     def _duckdb_relation_rows(
@@ -884,15 +903,15 @@ class ReflectionDialect(PGDialect_psycopg2):
             text(
                 "SELECT database_name, schema_name, table_name, column_name "
                 "FROM duckdb_columns() "
-                "WHERE lower(table_name) IN "
+                f"WHERE {_FOLDED.format('table_name')} IN "
                 "(SELECT unnest(CAST(:names AS VARCHAR[])))"
             ),
             {"names": sorted({key[2] for key in missing})},
         )
         for database, schema, table, column in result:
-            key = (database, schema, table.lower())
+            key = (database, schema, _fold(table))
             if key in missing:
-                spellings.setdefault(key, (table, {}))[1][column.lower()] = column
+                spellings.setdefault(key, (table, {}))[1][_fold(column)] = column
         return spellings
 
     def _constrained_columns(
@@ -908,14 +927,14 @@ class ReflectionDialect(PGDialect_psycopg2):
         them case-insensitively. SQLAlchemy matches them exactly.
         """
         spellings = self._column_spellings(
-            connection, {(*tables[name], name.lower()) for name in rows}, info_cache
+            connection, {(*tables[name], _fold(name)) for name in rows}, info_cache
         )
         result = {}
         for name, constraints in rows.items():
-            _, columns = spellings.get((*tables[name], name.lower()), (name, {}))
+            _, columns = spellings.get((*tables[name], _fold(name)), (name, {}))
             result[name] = [
                 [
-                    columns.get(column.lower(), column)
+                    columns.get(_fold(column), column)
                     for column in row["constraint_column_names"] or []
                 ]
                 for row in constraints
@@ -1258,11 +1277,11 @@ class ReflectionDialect(PGDialect_psycopg2):
         ]
         if not candidates:
             return {}, {}
-        names = sorted({row["table_name"].lower() for row in candidates})
+        names = sorted({_fold(row["table_name"]) for row in candidates})
         result = connection.execute(
             text(
                 "SELECT database_name, schema_name, table_name, sql "
-                "FROM duckdb_tables() WHERE lower(table_name) IN "
+                f"FROM duckdb_tables() WHERE {_FOLDED.format('table_name')} IN "
                 "(SELECT unnest(CAST(:names AS VARCHAR[]))) "
                 "AND (contains(sql, 'GENERATED ALWAYS AS(') "
                 "OR contains(sql, ' COLLATE '))"
@@ -1270,21 +1289,21 @@ class ReflectionDialect(PGDialect_psycopg2):
             {"names": names},
         )
         table_sql = {
-            (database_name, schema_name, table_name.lower()): sql
+            (database_name, schema_name, _fold(table_name)): sql
             for database_name, schema_name, table_name, sql in result
         }
         collations: Dict[Tuple[str, str, str, str], str] = {}
         expressions: Dict[Tuple[str, str, str, str], str] = {}
         for row in candidates:
             sql = table_sql.get(
-                (row["database_name"], row["schema_name"], row["table_name"].lower())
+                (row["database_name"], row["schema_name"], _fold(row["table_name"]))
             )
             if sql is None:
                 continue
             key = (
                 row["database_name"],
                 row["schema_name"],
-                row["table_name"].lower(),
+                _fold(row["table_name"]),
                 row["column_name"],
             )
             expression = _generated_column_expression(
@@ -1332,7 +1351,7 @@ class ReflectionDialect(PGDialect_psycopg2):
             key = (
                 row["database_name"],
                 row["schema_name"],
-                row["table_name"].lower(),
+                _fold(row["table_name"]),
                 row["column_name"],
             )
             if key in collations:
@@ -1449,7 +1468,7 @@ class ReflectionDialect(PGDialect_psycopg2):
                 "SELECT trigger_name AS name, action_timing AS timing, "
                 "event_manipulation AS event, columns, for_each, comment, sql "
                 "FROM duckdb_triggers() WHERE database_name = :database "
-                "AND schema_name = :schema AND lower(table_name) = lower(:table) "
+                f"AND schema_name = :schema AND {_same_name('table_name', ':table')} "
                 "ORDER BY lower(trigger_name)"
             ),
             {"database": database, "schema": resolved_schema, "table": table_name},
@@ -1550,7 +1569,7 @@ class ReflectionDialect(PGDialect_psycopg2):
         referenced = self._column_spellings(
             connection,
             {
-                (*tables[name], row["referenced_table"].lower())
+                (*tables[name], _fold(row["referenced_table"]))
                 for name, constraints in rows.items()
                 for row in constraints
             },
@@ -1584,7 +1603,7 @@ class ReflectionDialect(PGDialect_psycopg2):
                 # case-insensitively, so report the referenced table's own
                 # spelling, as for any other reflected name.
                 referred_table, referred_columns = referenced.get(
-                    (database_name, schema_name, row["referenced_table"].lower()),
+                    (database_name, schema_name, _fold(row["referenced_table"])),
                     (row["referenced_table"], {}),
                 )
                 foreign_keys[table_name].append(
@@ -1596,7 +1615,7 @@ class ReflectionDialect(PGDialect_psycopg2):
                         else referred_schemas.get(table_name),
                         "referred_table": referred_table,
                         "referred_columns": [
-                            referred_columns.get(column.lower(), column)
+                            referred_columns.get(_fold(column), column)
                             for column in row["referenced_column_names"]
                         ],
                         "options": {},
@@ -1754,7 +1773,7 @@ class ReflectionDialect(PGDialect_psycopg2):
         table_columns = self._column_spellings(
             connection,
             {
-                (row["database_name"], row["schema_name"], row["table_name"].lower())
+                (row["database_name"], row["schema_name"], _fold(row["table_name"]))
                 for row in index_rows
             },
             kw.get("info_cache"),
@@ -1765,10 +1784,10 @@ class ReflectionDialect(PGDialect_psycopg2):
             )
             # Index DDL keeps the identifiers as written. DuckDB matches them
             # to columns case-insensitively, so report the column's own name.
-            key = (row["database_name"], row["schema_name"], row["table_name"].lower())
+            key = (row["database_name"], row["schema_name"], _fold(row["table_name"]))
             _, columns = table_columns.get(key, (None, {}))
             column_names = [
-                None if name is None else columns.get(name.lower())
+                None if name is None else columns.get(_fold(name))
                 for name in column_names
             ]
             reflected_index: Dict[str, Any] = {
@@ -1869,11 +1888,11 @@ class ReflectionDialect(PGDialect_psycopg2):
         database_name, schema_name = self.identifier_preparer._separate(schema)
         sql = (
             "SELECT 1 FROM duckdb_schemas() "
-            "WHERE lower(schema_name) = lower(:schema_name)"
+            f"WHERE {_same_name('schema_name', ':schema_name')}"
         )
         params = {"schema_name": schema_name}
         if database_name is not None:
-            sql += " AND lower(database_name) = lower(:database_name)"
+            sql += f" AND {_same_name('database_name', ':database_name')}"
             params["database_name"] = database_name
         return connection.execute(text(sql + " LIMIT 1"), params).first() is not None
 
