@@ -4,7 +4,7 @@ import datetime
 import decimal
 import json
 import math
-from typing import TYPE_CHECKING, Any, Callable, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Optional, Set, Tuple
 
 from packaging.version import Version
 from sqlalchemy import types as sqltypes
@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql.base import PGCompiler
 from sqlalchemy.exc import CompileError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import visitors
+from sqlalchemy.sql.dml import UpdateBase
 from sqlalchemy.sql.elements import BindParameter, Cast, ColumnClause
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.selectable import CompoundSelect, Select, TableClause, TableSample
@@ -77,6 +78,15 @@ _JSON_KEY_FUNCTIONS = {
 }
 
 
+def _bind_keys(elements: Iterable[Any]) -> Set[str]:
+    return {
+        node.key
+        for element in elements
+        for node in visitors.iterate(element)
+        if isinstance(node, BindParameter)
+    }
+
+
 class DuckDBCompiler(PGCompiler):
     @util.memoized_property
     def _constant_binds(self) -> Set[str]:
@@ -106,6 +116,27 @@ class DuckDBCompiler(PGCompiler):
                 pending.extend(node.get_children())
         return keys
 
+    @util.memoized_property
+    def _returning_binds(self) -> Set[str]:
+        # DuckDB cannot prepare a parameter in RETURNING, so inline its values.
+        # SQLAlchemy cannot do that for executemany, which keeps DuckDB's error.
+        if self.for_executemany:
+            return set()
+        statements = [
+            entry["selectable"]
+            for entry in self.stack
+            if isinstance(entry["selectable"], UpdateBase)
+        ]
+        return _bind_keys(
+            column for statement in statements for column in statement._returning
+        )
+
+    def returning_clause(self, stmt: Any, returning_cols: Any, **kw: Any) -> str:
+        if not self.for_executemany:
+            # The ORM passes columns that the statement itself does not have.
+            self._returning_binds.update(_bind_keys(returning_cols))
+        return super().returning_clause(stmt, returning_cols, **kw)
+
     def visit_bindparam(self, bindparam: Any, *args: Any, **kw: Any) -> str:
         if (
             self.stack
@@ -115,6 +146,12 @@ class DuckDBCompiler(PGCompiler):
             bindparam = bindparam.render_literal_execute()
             if isinstance(bindparam.type, (sqltypes.NullType, sqltypes.Numeric)):
                 bindparam.type = _SampleNumber()
+        elif (
+            self.stack
+            and not bindparam._is_crud
+            and bindparam.key in self._returning_binds
+        ):
+            bindparam = bindparam.render_literal_execute()
         return super().visit_bindparam(bindparam, *args, **kw)
 
     def _json_extract(self, binary: Any, **kw: Any) -> str:

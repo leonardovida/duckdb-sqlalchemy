@@ -49,6 +49,14 @@ _HINTS = tuple(
             "types-and-caveats.html#unsupported-statements",
         ),
         (
+            r"unexpected prepared parameter",
+            "DuckDB takes no parameters in RETURNING and in most DDL. The "
+            "dialect inlines values in RETURNING except when it inserts several "
+            "rows at once. Write a trusted value into the SQL there, for example "
+            'literal_column("5").',
+            "types-and-caveats.html#statements-the-dialect-adapts",
+        ),
+        (
             r"same database file with a different configuration",
             "This process already has the file open with other settings. Reuse "
             "that engine, give both engines the same config and read_only "

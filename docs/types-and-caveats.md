@@ -273,6 +273,9 @@ DuckDB does not support these, so the statements SQLAlchemy emits for them fail:
 - `a.bitwise_xor(b)` compiles to `xor(a, b)`
 - `has_key()`, `has_any()` and `has_all()` on `postgresql.JSONB` compile to DuckDB's
   list and JSON functions, with the same results as in PostgreSQL
+- values in `RETURNING`, as in `update(t).returning(t.c.qty + 5)`, are written
+  into the SQL, because DuckDB takes no parameters there. An `insert()` with
+  several parameter sets cannot do that. Use `t.c.qty + literal_column("5")` there
 
 DuckDB requires constants for percentages and sample seeds. The dialect
 renders them when you execute the query, so you can reuse a statement with
