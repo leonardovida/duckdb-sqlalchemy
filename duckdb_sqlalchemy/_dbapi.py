@@ -25,7 +25,7 @@ import duckdb
 from packaging.version import Version
 from sqlalchemy.exc import InvalidRequestError
 
-from ._numpy import bind_numpy_scalars
+from ._parameters import convert_parameters
 from ._statements import _dml_count_operation, _transaction_end
 from ._supports import SQLALCHEMY_2
 
@@ -627,7 +627,7 @@ class CursorWrapper:
         self._before_execute()
         self.__connection_wrapper._count_statement()
         quack = self.__connection_wrapper._quack
-        params = bind_numpy_scalars(params, typed=quack is None)
+        params = convert_parameters(params, typed=quack is None)
         if quack is not None:
             quack.execute(self.__c, statement, params, many=True)
         else:
@@ -683,7 +683,7 @@ class CursorWrapper:
                 statement = "select 'on' as standard_conforming_strings"
                 parameters = None
             quack = self.__connection_wrapper._quack
-            parameters = bind_numpy_scalars(parameters, typed=quack is None)
+            parameters = convert_parameters(parameters, typed=quack is None)
             if quack is not None:
                 # Retain the original SQL below for DML counts, including
                 # UPDATE/DELETE version checks and RETURNING.
