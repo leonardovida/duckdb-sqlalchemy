@@ -18,6 +18,7 @@ preserved from the upstream project for historical context.
 - Report every inserted row in `rowcount` when SQLAlchemy splits an INSERT into pages. It held the count of the last page, for example 50 for 250 rows in pages of 100. [#284](https://github.com/leonardovida/duckdb-sqlalchemy/pull/284)
 - Create columns of the types `BINARY(n)`, `VARBINARY(n)`, `CLOB`, `Interval(second_precision=n)`, `postgresql.TIME(precision=n)` and `postgresql.TIMESTAMP(timezone=True, precision=n)`. DuckDB rejects their length or precision, so `metadata.create_all()` and `cast()` failed. [#285](https://github.com/leonardovida/duckdb-sqlalchemy/pull/285)
 - Alembic autogenerate no longer reports a type change on every run for `postgresql.TIMESTAMP(precision=n)` columns. [#285](https://github.com/leonardovida/duckdb-sqlalchemy/pull/285)
+- Compile `data[("a", "b")].astext`, `has_key()`, `has_any()` and `has_all()` on `postgresql.JSON` and `JSONB` columns for DuckDB. They rendered the PostgreSQL operators `#>>`, `?`, `?|` and `?&`, which DuckDB rejects with a parser error. [#286](https://github.com/leonardovida/duckdb-sqlalchemy/pull/286)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 
