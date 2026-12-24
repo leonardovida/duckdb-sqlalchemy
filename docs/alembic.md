@@ -96,9 +96,9 @@ DuckDB:
   constraint names with its own (`items_sku_key`), so the generic comparison
   reported it as removed and added on every run.
 - With `compare_server_default=True`, defaults are compared after undoing
-  DuckDB's spelling (`'18'` for `18`, `CAST('t' AS BOOLEAN)` for `true`), and
-  the implicit `nextval(...)` default of an autoincrement primary key is
-  ignored.
+  DuckDB's spelling (`'18'` for `18`, `CAST('t' AS BOOLEAN)` for `true`,
+  `list_value(1, 2)` for `[1, 2]`), and the implicit `nextval(...)` default of
+  an autoincrement primary key is ignored.
 - `op.alter_column(..., comment=...)` emits `COMMENT ON COLUMN`.
 - DuckDB rejects `DROP COLUMN`, column renames, and type or nullability
   changes on a table that has an index, even after `DROP INDEX` earlier in the

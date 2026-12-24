@@ -21,7 +21,7 @@ from sqlalchemy import (
     text,
 )
 
-from duckdb_sqlalchemy.datatypes import Geometry, TimestampMs, TimestampS
+from duckdb_sqlalchemy.datatypes import Geometry, Struct, TimestampMs, TimestampS
 
 from .conftest import EngineFactory
 
@@ -320,6 +320,36 @@ def test_unchanged_model_has_no_changes(make_engine: EngineFactory) -> None:
     with engine.connect() as connection:
         Table("t", MetaData(), *columns()).create(connection)
         assert _changes(connection, *columns(), compare_server_default=True) == []
+
+
+@pytest.mark.parametrize(
+    "type_, default, changed",
+    [
+        (ARRAY(Integer), "[1, 2]", "[2, 1]"),
+        (sa.Date, "DATE '2026-01-01'", "DATE '2026-01-02'"),
+        (sa.Interval, "INTERVAL 1 DAY", "INTERVAL 2 DAY"),
+        (Integer, "CASE WHEN true THEN 1 ELSE 2 END", "CASE WHEN true THEN 2 END"),
+        (Struct({"a": Integer}), "{'a': 1}", "{'a': 2}"),
+        (String, "'main.a' || 'b'", "'a' || 'b'"),
+        (Integer, "1 + 2 * 3", "(1 + 2) * 3"),
+    ],
+    ids=str,
+)
+def test_expression_defaults_compare_by_meaning(
+    type_: Any, default: str, changed: str, make_engine: EngineFactory
+) -> None:
+    def column(expression: str) -> Any:
+        return Column("a", type_, server_default=text(expression))
+
+    with make_engine("duckdb://").connect() as connection:
+        Table("t", MetaData(), column(default)).create(connection)
+        same = _changes(connection, column(default), compare_server_default=True)
+        assert same == []
+        different = _changes(connection, column(changed), compare_server_default=True)
+        assert [change[0][0] for change in different] == ["modify_default"]
+        # Text DuckDB cannot parse is a change and leaves the transaction usable.
+        broken = _changes(connection, column("1 +"), compare_server_default=True)
+        assert [change[0][0] for change in broken] == ["modify_default"]
 
 
 @pytest.mark.skipif(not DUCKDB_2, reason="GEOMETRY is part of DuckDB 2.0")
