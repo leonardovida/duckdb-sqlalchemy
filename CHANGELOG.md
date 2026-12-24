@@ -13,6 +13,7 @@ preserved from the upstream project for historical context.
 - Reflect primary keys, foreign keys and unique constraints whose column names are written in another case than the columns. Reflection dropped such primary keys, and `metadata.create_all()` failed on such foreign keys.
 - Return exact results from integer floor division (`//`). Quotients above 2^53 were rounded, for example `9007199254740993 // 1` returned `9007199254740992.0`.
 - Bind `datetime.time` values with a negative UTC offset, such as `-03:00`, also inside lists and dictionaries. DuckDB rejected them with `Failed to convert 'tzinfo' object`.
+- Keep tables and columns apart whose names differ only in the case of a letter outside A to Z, such as `"Ä"` and `"ä"`. Reflection mixed their columns and keys. Generated columns of tables with names such as `"ΑΣ"` or `"İx"` are recognized.
 
 ## [2.0.1.9](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.8...v2.0.1.9) (2026-12-23)
 
