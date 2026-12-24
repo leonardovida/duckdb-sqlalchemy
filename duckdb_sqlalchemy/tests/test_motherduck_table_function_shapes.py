@@ -184,6 +184,16 @@ OBSERVED_SHAPES: Dict[str, Dict[str, Tuple[str, ...]]] = {
         "md_list_guides": GUIDE,
         "md_create_flight_from_github": GITHUB_FLIGHT,
         "md_update_flight_from_github": GITHUB_FLIGHT,
+        "md_link_flight_to_github": (
+            *FLIGHT,
+            "owner_name",
+            "github_link",
+            "github",
+            "check_run_url",
+        ),
+        "md_pause_flight_github_link": (*FLIGHT, "owner_name", "github_link"),
+        "md_resume_flight_github_link": (*FLIGHT, "owner_name", "github_link"),
+        "md_unlink_flight_from_github": (*FLIGHT, "owner_name", "github_link"),
         "md_list_github_installations": (
             "installation_id",
             "account_login",

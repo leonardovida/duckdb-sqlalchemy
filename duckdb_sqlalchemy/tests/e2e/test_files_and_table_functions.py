@@ -2,7 +2,9 @@
 
 import datetime
 import decimal
+import uuid
 from pathlib import Path
+from typing import Any, Callable
 
 import pytest
 from sqlalchemy import (
@@ -29,9 +31,15 @@ from ... import (
     md_create_flight_from_github,
     md_create_job,
     md_flight_usage,
+    md_get_flight,
     md_get_flight_version,
+    md_link_flight_to_github,
+    md_list_dive_grantees,
+    md_list_flight_grantees,
     md_list_flight_versions,
+    md_list_flights,
     md_list_github_installations,
+    md_list_guide_grantees,
     md_update_flight_from_github,
     read_csv,
     read_parquet,
@@ -304,6 +312,58 @@ def test_flight_github_arguments_and_nested_results(
         assert conn.scalar(select(installs.c.repositories)) == [
             {"repo_full_name": "org/repo", "default_branch": "main"}
         ]
+
+
+def test_flight_github_link_arguments_and_nested_state(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE MACRO md_link_flight_to_github(flight_id := '', github := '', "
+            "include_config := false) AS TABLE SELECT flight_id AS flight_id, "
+            "struct_pack(path := split_part(github, ':', 2), include_config := include_config) AS github_link"
+        )
+        linked = md_link_flight_to_github(
+            flight_id="existing",
+            github="org/repo@main:flights/team's",
+            include_config=True,
+        )
+        assert conn.execute(select(linked.c.flight_id, linked.c.github_link)).one() == (
+            "existing",
+            {"path": "flights/team's", "include_config": True},
+        )
+        for helper in (md_list_flights, md_get_flight):
+            conn.exec_driver_sql(
+                f"CREATE MACRO {helper.__name__}(flight_id := '') AS TABLE "
+                "SELECT 'daily' AS flight_name, struct_pack(state := 'paused') AS github_link"
+            )
+            assert "github_link" not in helper().c
+            flights = helper(flight_id="existing", include_github_link=True)
+            assert conn.scalar(select(flights.c.github_link)) == {"state": "paused"}
+
+
+@pytest.mark.parametrize(
+    "helper", [md_list_flight_grantees, md_list_dive_grantees, md_list_guide_grantees]
+)
+def test_grantee_helpers_pass_a_uuid(
+    helper: Callable[..., Any], make_engine: EngineFactory, db_path: Path
+) -> None:
+    engine = make_engine(db_path)
+    object_id = uuid.UUID("80000000-0000-0000-0000-000000000001")
+    with engine.begin() as conn:
+        # The real functions have no overload for a plain string.
+        conn.exec_driver_sql(
+            f"CREATE MACRO {helper.__name__}(id) AS TABLE SELECT id::VARCHAR AS grantee_name, "
+            "typeof(id) AS grantee_type, 'read' AS privilege"
+        )
+        for value in (object_id, str(object_id)):
+            assert conn.execute(select(helper(value))).one() == (
+                str(object_id),
+                "UUID",
+                "read",
+            )
+        assert list(helper(value, columns=["privilege"]).c.keys()) == ["privilege"]
 
 
 def test_flight_version_origin_is_a_projection_option(

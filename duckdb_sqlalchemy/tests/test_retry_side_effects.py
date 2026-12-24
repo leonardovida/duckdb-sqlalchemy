@@ -54,6 +54,7 @@ def test_commented_sequence_call_is_not_retried(
         "md_run_job",
         "md_create_flight_from_github",
         "md_update_flight_from_github",
+        "md_link_flight_to_github",
     ],
 )
 @pytest.mark.parametrize("separator", ["/* comment */", "-- comment\n"])
