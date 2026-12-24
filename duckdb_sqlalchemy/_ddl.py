@@ -374,6 +374,32 @@ class DuckDBTypeCompiler(PGTypeCompiler):
         # and an error before.
         return "BIT"
 
+    # DuckDB rejects a length on BLOB and has no CLOB.
+
+    def visit_BINARY(self, type_: Any, **kw: Any) -> str:
+        return "BLOB"
+
+    def visit_VARBINARY(self, type_: Any, **kw: Any) -> str:
+        return "BLOB"
+
+    def visit_CLOB(self, type_: Any, **kw: Any) -> str:
+        return "TEXT"
+
+    # DuckDB keeps microseconds in these types and rejects a precision.
+    # TIMESTAMP(p) without a time zone picks TIMESTAMP_S, _MS or _NS.
+
+    def visit_INTERVAL(self, type_: Any, **kw: Any) -> str:
+        fields = getattr(type_, "fields", None)
+        return "INTERVAL" if fields is None else f"INTERVAL {fields}"
+
+    def visit_TIME(self, type_: Any, **kw: Any) -> str:
+        return f"TIME {'WITH' if type_.timezone else 'WITHOUT'} TIME ZONE"
+
+    def visit_TIMESTAMP(self, type_: Any, **kw: Any) -> str:
+        if type_.timezone:
+            return "TIMESTAMP WITH TIME ZONE"
+        return super().visit_TIMESTAMP(type_, **kw)
+
     def visit_FLOAT(self, type_: Any, **kw: Any) -> str:
         # Generic Float(None) must preserve Python's 64-bit float precision.
         return (
