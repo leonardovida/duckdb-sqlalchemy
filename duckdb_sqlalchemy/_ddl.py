@@ -369,6 +369,11 @@ class DuckDBTypeCompiler(PGTypeCompiler):
             return "ENUM(%s)" % ", ".join(render(label) for label in type_.enums)
         return super().visit_ENUM(type_, identifier_preparer=identifier_preparer, **kw)
 
+    def visit_BIT(self, type_: Any, **kw: Any) -> str:
+        # DuckDB has one BIT type, of any length. A length is ignored since 1.5
+        # and an error before.
+        return "BIT"
+
     def visit_FLOAT(self, type_: Any, **kw: Any) -> str:
         # Generic Float(None) must preserve Python's 64-bit float precision.
         return (
