@@ -20,6 +20,7 @@ This file lists every breaking or behavior-changing change shipped in `duckdb-sq
 
 - **GitHub links for Flights and access lists**. `md_link_flight_to_github`, `md_pause_flight_github_link`, `md_resume_flight_github_link` and `md_unlink_flight_from_github` need an updated MotherDuck extension for DuckDB 2.0.1. The columns of `md_list_flights` and `md_get_flight` stay unchanged. Set `include_github_link=True` to add `github_link`, which earlier extensions do not return. The new `md_list_flight_grantees`, `md_list_dive_grantees` and `md_list_guide_grantees` take the ID as their first argument. Existing code needs no change. [#271](https://github.com/leonardovida/duckdb-sqlalchemy/pull/271)
 - **`rowcount` of paged INSERTs**. A Core `insert()` that runs in several `insertmanyvalues_page_size` pages reports all inserted rows. It reported the rows of the last page only. Remove code that adds up or corrects this number. [#284](https://github.com/leonardovida/duckdb-sqlalchemy/pull/284)
+- **Lengths and precisions DuckDB rejects**. `BINARY(n)` and `VARBINARY(n)` compile to `BLOB`, `CLOB` to `TEXT`, and `INTERVAL`, `TIME` and `TIMESTAMP WITH TIME ZONE` leave out the precision. Creating such columns raised an error before. DuckDB does not enforce the length and stores microseconds. Type variants that replaced these types for DuckDB can stay or be removed. [#285](https://github.com/leonardovida/duckdb-sqlalchemy/pull/285)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 

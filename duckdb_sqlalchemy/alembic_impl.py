@@ -122,9 +122,18 @@ def _duckdb_type_name(ddl: str) -> str:
         # DuckDB's DECIMAL is DECIMAL(18, 3), and DECIMAL(4) is DECIMAL(4, 0).
         precision, _, scale = (arguments or "18,3").replace(" ", "").partition(",")
         return f"decimal({precision},{scale or 0})"
-    if base == "timestamp" and arguments and not (rest or "").strip():
+    if (
+        base == "timestamp"
+        and arguments
+        and (rest or "").strip() in ("", "without time zone")
+    ):
         # DuckDB picks TIMESTAMP_S, _MS or _NS from the precision.
-        return name
+        precision = int(arguments)
+        if precision == 0:
+            return "timestamp_s"
+        if precision <= 3:
+            return "timestamp_ms"
+        return "timestamp" if precision <= 6 else "timestamp_ns"
     base = re.sub(r" collate .*", "", base + (rest or ""))
     return _TYPE_ALIASES.get(base, base)
 
