@@ -307,6 +307,65 @@ def test_drop_column_without_indexes_stays_a_plain_alter(
     assert "ALTER TABLE t DROP COLUMN gone" in buffer.getvalue()
 
 
+@pytest.mark.parametrize("index", [False, True])
+def test_alter_operations_on_columns_with_constraints(
+    make_engine: EngineFactory, db_path: Path, index: bool
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE parents (id INTEGER PRIMARY KEY)"))
+        conn.execute(
+            text(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, x DATE, nocase DATE, sku INTEGER UNIQUE, "
+                "parent_id INTEGER REFERENCES parents (id), qty INTEGER, "
+                "a INTEGER, b INTEGER, note VARCHAR, UNIQUE (a, b), "
+                "CHECK (qty > 0), CHECK (note COLLATE nocase <> 'a'), CHECK (a < b), "
+                "CHECK (struct_extract(struct_pack(x := b), 'x') > 0))"
+            )
+        )
+        if index:
+            conn.execute(text("CREATE INDEX ix_items_b ON items (b)"))
+        conn.execute(text("INSERT INTO parents VALUES (7)"))
+        conn.execute(
+            text("INSERT INTO items VALUES (1, NULL, NULL, 10, 7, 5, 2, 3, 'n')")
+        )
+    # A type change keeps the constraints.
+    for name in ("id", "sku", "qty", "a"):
+        with engine.begin() as conn:
+            op = Operations(MigrationContext.configure(conn))
+            op.alter_column("items", name, type_=BigInteger())
+    with engine.begin() as conn:
+        op = Operations(MigrationContext.configure(conn))
+        op.alter_column("items", "parent_id", new_column_name="owner_id")
+    inspector = inspect(engine)
+    types = {c["name"]: str(c["type"]) for c in inspector.get_columns("items")}
+    assert [types[name] for name in ("id", "sku", "qty", "a")] == ["BIGINT"] * 4
+    assert inspector.get_pk_constraint("items")["constrained_columns"] == ["id"]
+    unique = inspector.get_unique_constraints("items")
+    assert sorted(u["column_names"] for u in unique) == [["a", "b"], ["sku"]]
+    keys = inspector.get_foreign_keys("items")
+    assert [key["constrained_columns"] for key in keys] == [["owner_id"]]
+    assert len(inspector.get_check_constraints("items")) == 4
+
+    # DuckDB does not drop x either, because columns with keys come after it.
+    # A dropped column takes the constraints that use it with it.
+    for name in ("x", "nocase", "sku", "owner_id", "qty", "a"):
+        with engine.begin() as conn:
+            Operations(MigrationContext.configure(conn)).drop_column("items", name)
+    inspector = inspect(engine)
+    assert [c["name"] for c in inspector.get_columns("items")] == ["id", "b", "note"]
+    assert inspector.get_unique_constraints("items") == []
+    assert inspector.get_foreign_keys("items") == []
+    checks = sorted(c["sqltext"] for c in inspector.get_check_constraints("items"))
+    assert len(checks) == 2
+    assert "note COLLATE nocase" in checks[0]
+    assert "x := b" in checks[1]
+    assert len(inspector.get_indexes("items")) == index
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT * FROM items")).all() == [(1, 3, "n")]
+        conn.execute(text("DELETE FROM parents"))
+
+
 def _supports_time_ns() -> bool:
     try:
         duckdb.sql("SELECT CAST(NULL AS TIME_NS)")

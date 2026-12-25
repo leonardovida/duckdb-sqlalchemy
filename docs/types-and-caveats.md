@@ -250,9 +250,10 @@ DuckDB does not support these, so the statements SQLAlchemy emits for them fail:
 - savepoints: `Connection.begin_nested()` and `Session.begin_nested()` raise
   `ProgrammingError`. The dialect raises it without sending `SAVEPOINT`, so the
   outer transaction keeps its changes
-- adding or dropping UNIQUE, FOREIGN KEY, or CHECK constraints on an existing
-  table (`ALTER TABLE ... ADD CONSTRAINT`); see
-  [Alembic integration](alembic.html) for a batch-mode workaround
+- adding FOREIGN KEY or CHECK constraints to an existing table
+  (`ALTER TABLE ... ADD CONSTRAINT`), dropping constraints, and on DuckDB 1.x
+  adding UNIQUE constraints; see [Alembic integration](alembic.html) for a
+  batch-mode workaround
 - `ON DELETE` and `ON UPDATE` actions, and deleting a parent row in the same
   transaction as its children. See [foreign keys](orm.html#foreign-keys)
 - `contains()` and `contained_by()` on `postgresql.JSONB`. Compare the members

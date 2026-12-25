@@ -30,7 +30,7 @@ from sqlalchemy import table as sql_table
 from sqlalchemy import types as sqltypes
 from sqlalchemy.exc import CompileError
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.schema import DropTable, Identity
+from sqlalchemy.schema import CheckConstraint, DropTable, Identity
 from sqlalchemy.sql.elements import TextClause, quoted_name
 
 from ._ddl import (
@@ -256,6 +256,7 @@ class DuckDBImpl(DefaultImpl):
                     f"{table.fullname!r} cannot be recreated because it references "
                     "itself, and DuckDB cannot copy such rows in one statement."
                 )
+        _discard_checks_on_dropped_columns(batch_impl, table)
         _rename_columns_in_expressions(batch_impl)
         # DuckDB computes generated columns and rejects values for them, so
         # the copy into the new table leaves them out.
@@ -339,8 +340,9 @@ class DuckDBImpl(DefaultImpl):
 
     # DuckDB rejects DROP COLUMN, RENAME COLUMN, type and nullability changes
     # on a table that has an index, even after DROP INDEX in the same
-    # transaction. Those operations recreate the table in batch mode instead,
-    # which rebuilds the remaining indexes afterwards.
+    # transaction, and some of them on a column that has a constraint. Those
+    # operations recreate the table in batch mode instead, which rebuilds the
+    # remaining indexes afterwards.
 
     def drop_index(self, index: Any, **kw: Any) -> None:
         super().drop_index(index, **kw)
@@ -352,7 +354,9 @@ class DuckDBImpl(DefaultImpl):
         self, table_name: str, column: Any, schema: Optional[str] = None, **kw: Any
     ) -> None:
         indexes = self._indexes_blocking_alter(table_name, schema)
-        if indexes is None:
+        if indexes is None and not self._constraints_use_column(
+            table_name, column.name, schema, dropping=True
+        ):
             return super().drop_column(table_name, column, schema=schema, **kw)
         name = self._existing_column(table_name, column.name, schema)
         if name is None:
@@ -362,7 +366,7 @@ class DuckDBImpl(DefaultImpl):
         with self._recreate(table_name, schema) as batch:
             # Like PostgreSQL's DROP COLUMN, drop the column's own indexes,
             # including expression indexes that use it.
-            for index in indexes:
+            for index in indexes or ():
                 if _index_uses_column(index, name):
                     batch.drop_index(index["name"])
             batch.drop_column(name)
@@ -415,8 +419,21 @@ class DuckDBImpl(DefaultImpl):
         if isinstance(kw.get("existing_server_default"), Identity):
             # DuckDB has a plain default there. Alembic has no DDL for Identity.
             kw["existing_server_default"] = None
-        blocked = any(kw.get(key) is not None for key in ("nullable", "type_", "name"))
-        if not blocked or self._indexes_blocking_alter(table_name, schema) is None:
+        changes = {
+            key for key in ("nullable", "type_", "name") if kw.get(key) is not None
+        }
+        if not changes or (
+            self._indexes_blocking_alter(table_name, schema) is None
+            and not (
+                changes & {"type_", "name"}
+                and self._constraints_use_column(
+                    table_name,
+                    column_name,
+                    schema,
+                    foreign_keys_only="type_" not in changes,
+                )
+            )
+        ):
             return super().alter_column(table_name, column_name, **kw)
         existing = self._existing_column(table_name, column_name, schema)
         if existing is None:
@@ -456,6 +473,49 @@ class DuckDBImpl(DefaultImpl):
         if indexes or (schema, table_name) in dropped:
             return indexes
         return None
+
+    def _constraints_use_column(
+        self,
+        table_name: str,
+        column_name: str,
+        schema: Optional[str],
+        foreign_keys_only: bool = False,
+        dropping: bool = False,
+    ) -> bool:
+        """Whether a constraint makes DuckDB reject a change of the column.
+
+        DuckDB does not drop or retype a column with any constraint, and does
+        not rename one with a foreign key. It also does not drop a column that
+        comes before a column with a key.
+        """
+        if self.as_sql:
+            return False  # offline scripts cannot reflect the table
+        inspector = inspect(self.connection)
+        assert inspector is not None
+        keys = [
+            key["constrained_columns"]
+            for key in inspector.get_foreign_keys(table_name, schema=schema)
+        ]
+        checks = []
+        if not foreign_keys_only:
+            primary_key = inspector.get_pk_constraint(table_name, schema=schema)
+            keys.append(primary_key["constrained_columns"])
+            keys += [
+                key["column_names"]
+                for key in inspector.get_unique_constraints(table_name, schema=schema)
+            ]
+            checks = inspector.get_check_constraints(table_name, schema=schema)
+        blocking = {_fold(str(column_name))}
+        if dropping:
+            names = [
+                _fold(column["name"])
+                for column in inspector.get_columns(table_name, schema=schema)
+            ]
+            for name in blocking.intersection(names):
+                blocking = set(names[names.index(name) :])
+        return any(_fold(name) in blocking for key in keys for name in key) or any(
+            _sql_uses_column(check["sqltext"], column_name) for check in checks
+        )
 
     def _recreate(self, table_name: str, schema: Optional[str]) -> Any:
         from alembic.migration import MigrationContext
@@ -967,6 +1027,8 @@ def _rename_columns_in_sql(sql: str, renames: Dict[str, str]) -> str:
             name is None
             or _fold(name) not in renames
             or sql[:start].rstrip().endswith(".")  # a STRUCT field
+            or sql[end:].lstrip().startswith(":=")  # struct_pack(field := value)
+            or re.search(r"\bcollate\s*$", sql[:start], re.IGNORECASE)
             or any(first <= start < last for first, last in types)
             or (bare is not None and is_syntax(bare, start, end))
         ):
@@ -1000,21 +1062,35 @@ def _index_uses_column(index: Dict[str, Any], column_name: str) -> bool:
     """Whether a reflected index covers ``column_name`` or uses it in an expression."""
     if column_name in (index.get("column_names") or ()):
         return True
-    target = _fold(column_name)
-    for expression in index.get("expressions") or ():
-        for match in _SQL_TOKEN_RE.finditer(expression):
-            quoted, bare = match.groups()
-            if quoted is not None:
-                name = quoted.replace('""', '"')
-            elif bare is not None and not expression[match.end() :].lstrip().startswith(
-                "("
-            ):
-                name = bare
-            else:
-                continue  # a string literal or a function name
-            if _fold(name) == target:
-                return True
-    return False
+    return any(
+        _sql_uses_column(expression, column_name)
+        for expression in index.get("expressions") or ()
+    )
+
+
+def _sql_uses_column(sql: str, column_name: str) -> bool:
+    return _rename_columns_in_sql(sql, {_fold(column_name): ""}) != sql
+
+
+def _discard_checks_on_dropped_columns(batch_impl: Any, table: Any) -> None:
+    """Drop a column's CHECKs with it, as PostgreSQL's DROP COLUMN does."""
+    dropped = [name for name in table.columns.keys() if name not in batch_impl.columns]
+    # Checks that the batch adds stay, so DuckDB reports a missing column.
+    checks = {
+        item.name for item in table.constraints if isinstance(item, CheckConstraint)
+    }
+    constraints = batch_impl.new_table.constraints
+    for constraint in list(constraints):
+        clause = getattr(constraint, "sqltext", None)
+        if (
+            isinstance(clause, TextClause)
+            and constraint.name in checks
+            and any(
+                _sql_uses_column(_unescape_text_binds(clause.text), name)
+                for name in dropped
+            )
+        ):
+            constraints.discard(constraint)
 
 
 def _prepare_compared_schemas(autogen_context: Any, schemas: Set[Any]) -> None:
