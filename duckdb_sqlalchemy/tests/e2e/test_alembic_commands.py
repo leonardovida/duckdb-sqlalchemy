@@ -492,6 +492,11 @@ def test_foreign_key_actions_are_no_change(
 
     assert _autogenerate_diffs(engine, metadata, include_schemas=True) == []
 
+    # DuckDB has no CASCADE, so a model that asks for it differs from the table.
+    restricted.constraint.ondelete = "CASCADE"
+    diffs = _autogenerate_diffs(engine, metadata, include_schemas=True)
+    assert [diff[0] for diff in diffs] == ["remove_fk", "add_fk"]
+
 
 @pytest.mark.parametrize("index", [None, "table", "column"])
 def test_add_not_null_column(
