@@ -23,6 +23,7 @@ preserved from the upstream project for historical context.
 - Compare `Interval` and other `TypeDecorator` columns in Alembic autogenerate on SQLAlchemy 1.4, which failed with `object has no attribute 'impl_instance'`. [#287](https://github.com/leonardovida/duckdb-sqlalchemy/pull/287)
 - Reflection reads the DuckDB 2.1 prereleases. Collated columns, which DuckDB 2.1 writes as `VARCHAR('nocase')`, keep their collation, `GEOGRAPHY` columns reflect as the new `duckdb_sqlalchemy.datatypes.Geography`, and `get_schema_names()` leaves out DuckDB's new internal schemas `system.collations`, `system.compression` and `system.encodings`. [#288](https://github.com/leonardovida/duckdb-sqlalchemy/pull/288)
 - Inserts of 1000 rows or more that go through pandas work with pandas 3 on DuckDB 1.3. They failed with `Data type 'str' not recognized` when a batch held text next to values Arrow cannot hold, such as UBIGINT values above the BIGINT range. [#289](https://github.com/leonardovida/duckdb-sqlalchemy/pull/289)
+- Values in `RETURNING` expressions work, as in `update(t).returning(t.c.qty + 5)` or `returning(func.coalesce(t.c.qty, 0))`. They failed with "Unexpected prepared parameter", because DuckDB takes no parameters in `RETURNING`. The dialect now writes these values into the SQL. An `insert()` that runs with several parameter sets still needs `literal_column()`, and its error says so. [#290](https://github.com/leonardovida/duckdb-sqlalchemy/pull/290)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 
