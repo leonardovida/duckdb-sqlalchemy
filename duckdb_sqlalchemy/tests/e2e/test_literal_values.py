@@ -50,6 +50,27 @@ def test_inlined_value_keeps_value_and_type(
     assert inlined[0] == value
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        ["it's", None, "100%:x"],
+        [[1], [2, 3]],
+        [dt.date(2024, 1, 2)],
+        {"a b": {"c": [True, None]}, "d": 1.5},
+    ],
+    ids=repr,
+)
+def test_inlined_list_or_mapping_without_a_type(
+    value: Any, make_engine: EngineFactory
+) -> None:
+    engine = make_engine("duckdb:///:memory:")
+    statement = select(literal(value))
+    inlined = statement.compile(engine, compile_kwargs={"literal_binds": True})
+    with engine.connect() as conn:
+        assert conn.execute(statement).scalar_one() == value
+        assert conn.exec_driver_sql(str(inlined)).scalar_one() == value
+
+
 def test_inlined_nan_and_aware_timestamp(make_engine: EngineFactory) -> None:
     engine = make_engine("duckdb://")
     moment = dt.datetime(2024, 1, 2, 3, 4, 5, tzinfo=TZ)

@@ -245,6 +245,28 @@ def test_table_function_column_mapping_sets_duckdb_types(
     assert all(isinstance(score, float) for _, score in rows)
 
 
+@pytest.mark.parametrize("into", ["VIEW", "TABLE"])
+def test_view_or_table_from_files_with_list_and_mapping_options(
+    into: str, tmp_path: Path, make_engine: EngineFactory
+) -> None:
+    # DDL takes no parameters, so every reader option is written into the SQL.
+    source = tmp_path / "it's 100%.csv"
+    source.write_text("id,score\n1,7\n2,n/a\n3,'\n")
+    scores = read_csv(
+        [source],
+        columns=["id", "score"],
+        header=True,
+        types={"id": "VARCHAR", "score": "DOUBLE"},
+        nullstr=["n/a", "'"],
+    )
+    engine = make_engine("duckdb:///:memory:")
+    query = select(scores).compile(engine, compile_kwargs={"literal_binds": True})
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f"CREATE {into} scores AS {query}")
+        rows = conn.exec_driver_sql("SELECT * FROM scores ORDER BY id").all()
+    assert rows == [("1", 7.0), ("2", None), ("3", None)]
+
+
 def test_table_function_distinguishes_function_and_flight_names(
     make_engine: EngineFactory, db_path: Path
 ) -> None:
