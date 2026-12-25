@@ -180,6 +180,42 @@ def test_copy_from_rows_text_matches_insert(
             assert inserted[-1].v == "false"
 
 
+def test_copy_from_rows_spells_text_like_insert(make_engine: EngineFactory) -> None:
+    np = pytest.importorskip("numpy")
+    engine = make_engine("duckdb://")
+    table = Table("t", MetaData(), Column("i", Integer), Column("v", String))
+    values = [
+        dt.datetime(2024, 7, 1, 12, 0, 0, 500),
+        dt.time(1, 2, 3, 500000),
+        dt.time(1, 2, tzinfo=dt.timezone(dt.timedelta(hours=-3, minutes=-30))),
+        dt.time(
+            1, 2, tzinfo=dt.timezone(dt.timedelta(hours=5, minutes=30, seconds=45))
+        ),
+        Decimal("1E+3"),
+        Decimal("1E-10"),
+        np.bool_(True),
+        np.datetime64("2024-07-01"),
+        np.datetime64("2024-07-01T12:00:00.500"),
+        np.datetime64("2024-07-01T12:00", "ns"),
+        np.datetime64("2024-07-01T12:30"),
+        np.datetime64("2024-07-01T12", "h"),
+        np.datetime64("2024-07"),
+        np.datetime64("2024"),
+        np.datetime64("NaT", "ns"),
+    ]
+    rows = list(enumerate(values))
+    query = sa.select(table).order_by(table.c.i)
+    with engine.connect() as connection:
+        table.create(connection)
+        for i, value in rows:
+            connection.exec_driver_sql("INSERT INTO t VALUES ($1, $2)", (i, value))
+        inserted = connection.execute(query).all()
+        connection.execute(table.delete())
+        copy_from_rows(connection, table, rows)
+        assert connection.execute(query).all() == inserted
+        assert inserted[-1].v is None
+
+
 def test_insert_from_arrow_leaves_nothing_after_rollback(
     make_engine: EngineFactory,
 ) -> None:
