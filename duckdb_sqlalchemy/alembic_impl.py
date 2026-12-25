@@ -363,6 +363,7 @@ class DuckDBImpl(DefaultImpl):
                     f"{table.fullname!r} cannot be recreated because it references "
                     "itself, and DuckDB cannot copy such rows in one statement."
                 )
+        _unqualify_checks(batch_impl, table)
         _discard_checks_on_dropped_columns(batch_impl, table)
         _rename_columns_in_expressions(batch_impl)
         # DuckDB computes generated columns and rejects values for them, so
@@ -739,7 +740,10 @@ class DuckDBImpl(DefaultImpl):
             for name in blocking.intersection(names):
                 blocking = set(names[names.index(name) :])
         return any(_fold(name) in blocking for key in keys for name in key) or any(
-            _sql_uses_column(check["sqltext"], column_name) for check in checks
+            _sql_uses_column(
+                _unqualify_columns(check["sqltext"], table_name), column_name
+            )
+            for check in checks
         )
 
     @contextmanager
@@ -1325,6 +1329,34 @@ def _rename_columns_in_sql(sql: str, renames: Dict[str, str]) -> str:
         return '"' + renames[_fold(name)].replace('"', '""') + '"'
 
     return _SQL_TOKEN_RE.sub(replace, sql)
+
+
+def _unqualify_columns(sql: str, table_name: str) -> str:
+    """Turn ``table.column`` into ``column``."""
+    parts = []
+    kept = 0
+    for match in _SQL_TOKEN_RE.finditer(sql):
+        quoted, bare = match.groups()
+        name = quoted.replace('""', '"') if quoted is not None else bare
+        dot = re.match(r"\s*\.\s*", sql[match.end() :])
+        if (
+            name is not None
+            and dot is not None
+            and _fold(name) == _fold(str(table_name))
+            and not sql[: match.start()].rstrip().endswith(".")
+        ):
+            parts.append(sql[kept : match.start()])
+            kept = match.end() + dot.end()
+    return "".join(parts) + sql[kept:]
+
+
+def _unqualify_checks(batch_impl: Any, table: Any) -> None:
+    """Drop the table's name from its CHECKs, as the new table has another one."""
+    for constraint in batch_impl.new_table.constraints:
+        clause = getattr(constraint, "sqltext", None)
+        if isinstance(clause, TextClause):
+            sql = _unqualify_columns(_unescape_text_binds(clause.text), table.name)
+            clause.text = _escape_text_binds(sql)
 
 
 def _rename_columns_in_expressions(batch_impl: Any) -> None:

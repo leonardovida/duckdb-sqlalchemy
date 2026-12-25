@@ -310,6 +310,33 @@ def test_drop_column_without_indexes_stays_a_plain_alter(
     assert "ALTER TABLE t DROP COLUMN gone" in buffer.getvalue()
 
 
+def test_recreate_table_whose_checks_name_it(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                'CREATE TABLE "My t" (x INTEGER UNIQUE, y INTEGER, note VARCHAR, '
+                """CHECK ("My t".y > 0 AND "My t".note <> '"My t".y'))"""
+            )
+        )
+        conn.execute(text("""INSERT INTO "My t" VALUES (1, 2, 'n')"""))
+    with engine.begin() as conn:
+        op = Operations(MigrationContext.configure(conn))
+        op.alter_column("My t", "y", type_=BigInteger())
+        with op.batch_alter_table("My t", recreate="always") as batch:
+            batch.alter_column("y", new_column_name="z")
+        op.drop_column("My t", "x")
+    inspector = inspect(engine)
+    columns = [(c["name"], str(c["type"])) for c in inspector.get_columns("My t")]
+    assert columns == [("z", "BIGINT"), ("note", "VARCHAR")]
+    assert len(inspector.get_check_constraints("My t")) == 1
+    for values in ("0, 'n'", """1, '"My t".y'"""):
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(text(f'INSERT INTO "My t" VALUES ({values})'))
+
+
 @pytest.mark.parametrize("index", [False, True])
 def test_alter_operations_on_columns_with_constraints(
     make_engine: EngineFactory, db_path: Path, index: bool
