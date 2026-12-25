@@ -148,9 +148,11 @@ databases.
   unqualified name: a temp table first, then the current schema, then the
   `search_path`. Its columns, keys, indexes, and comment all come from that one
   table, even when tables with the same name exist elsewhere.
-- Pass `schema="db.schema"` to reach another attached database. A bare schema
-  name is looked up in the current database first, then in the first attached
-  database that has it.
+- Pass `schema="db.schema"` to reach another attached database. A name without a
+  dot is a schema of the current database if there is one. Otherwise it is an
+  attached database, as in DuckDB: `schema="db"` means the `main` schema of `db`.
+  If there is no such database either, the first attached database with a schema
+  of that name is used.
 - `get_temp_table_names()` and `get_temp_view_names()` list temporary
   relations, and `has_schema()` accepts `schema` or `db.schema`, matching the
   names `get_schema_names()` returns.
