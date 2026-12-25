@@ -25,6 +25,7 @@ from sqlalchemy.sql.elements import BindParameter, ColumnElement
 from sqlalchemy.sql.type_api import TypeEngine
 from sqlalchemy.types import BigInteger, Integer, SmallInteger, String
 
+from ._parameters import without_exponent
 from ._supports import SQLALCHEMY_2
 from ._supports import processors as sa_processors
 
@@ -43,14 +44,9 @@ _Decimal = decimal.Decimal
 
 
 def _process_decimal_bind(value: Any, _decimal: type = _Decimal) -> Any:
-    # DuckDB's binder drops a positive exponent (``Decimal("1E+5")`` binds as
-    # ``1.00000``), so rewrite such values without an exponent first.
     if type(value) is int:
         return value
-    # str() writes exactly these values with "E+" and is faster than as_tuple().
-    if isinstance(value, _decimal) and "E+" in str(value):
-        return _decimal(format(value, "f"))
-    return value
+    return without_exponent(value) if isinstance(value, _decimal) else value
 
 
 def _ndarray_to_list(value: Any) -> Any:

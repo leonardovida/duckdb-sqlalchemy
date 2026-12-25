@@ -36,6 +36,7 @@ preserved from the upstream project for historical context.
 - Recreating a table in an Alembic migration keeps every constraint. DuckDB gives constraints on the same column the same name, such as `items_a_check` for both `CHECK (a > 0)` and `CHECK (a < 100)`, and all but one of them were silently lost. This also affected UNIQUE and foreign key constraints. [#298](https://github.com/leonardovida/duckdb-sqlalchemy/pull/298)
 - Alembic autogenerate no longer proposes dropping and adding a foreign key with `ondelete="RESTRICT"` or `onupdate="RESTRICT"` on every run. DuckDB accepts `RESTRICT` but does not store it. [#299](https://github.com/leonardovida/duckdb-sqlalchemy/pull/299)
 - NumPy datetimes in nanoseconds, such as `df["ts"].values[0]` on pandas 2, work as parameters. They were sent as an integer, so comparing or inserting one failed and a list of them held integers. [#300](https://github.com/leonardovida/duckdb-sqlalchemy/pull/300)
+- Decimals with a positive exponent, such as `Decimal("1E+3")` or `Decimal("100").normalize()`, keep their value on DuckDB 1.x in `exec_driver_sql()` parameters and inside untyped lists and mappings. DuckDB 1.x read them as 1.000. Typed columns were already right. [#301](https://github.com/leonardovida/duckdb-sqlalchemy/pull/301)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 

@@ -164,6 +164,22 @@ def test_decimal_with_positive_exponent_binds_its_full_value(
     assert (row.i, row.b, row.h, row.u, row.ids) == (100, 100, 100, 100, [100])
 
 
+@pytest.mark.parametrize("value", ["1E+3", "-1.5E+4", "1E+20", "0E+2", "1E-3"])
+def test_untyped_decimal_parameters_keep_their_value(
+    make_engine: EngineFactory, value: str
+) -> None:
+    number = Decimal(value)
+    with make_engine("duckdb://").connect() as conn:
+        assert conn.exec_driver_sql("SELECT $1", (number,)).scalar() == number
+        # No column types, so the list and the mapping are bound as they are.
+        for parameter in ([number, None], {"n": number, "nested": [number]}):
+            stored = conn.execute(text("SELECT :value"), {"value": parameter}).scalar()
+            assert stored == parameter
+        conn.exec_driver_sql("CREATE TABLE t (n DECIMAL(38, 4))")
+        conn.exec_driver_sql("INSERT INTO t VALUES ($1)", [(number,), (number,)])
+        assert conn.exec_driver_sql("SELECT n FROM t").scalars().all() == [number] * 2
+
+
 def test_numpy_arrays_bind_to_fixed_and_variable_arrays(
     db_path: Path, make_engine: EngineFactory
 ) -> None:
