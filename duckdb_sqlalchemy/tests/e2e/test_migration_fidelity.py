@@ -356,6 +356,20 @@ def test_expression_defaults_compare_by_meaning(
         assert [change[0][0] for change in broken] == ["modify_default"]
 
 
+def test_defaults_compare_quoted_function_names(make_engine: EngineFactory) -> None:
+    def column(expression: str) -> Any:
+        return Column("a", Integer, server_default=text(expression))
+
+    with make_engine("duckdb://").connect() as connection:
+        connection.execute(text('CREATE MACRO "main.a b"() AS 1'))
+        connection.execute(text('CREATE MACRO "a b"() AS 2'))
+        Table("t", MetaData(), column('"main.a b"()')).create(connection)
+        same = _changes(connection, column('"main.a b"()'), compare_server_default=True)
+        assert same == []
+        changed = _changes(connection, column('"a b"()'), compare_server_default=True)
+        assert [change[0][0] for change in changed] == ["modify_default"]
+
+
 def test_collated_columns_create_again(make_engine: EngineFactory) -> None:
     engine = make_engine("duckdb://")
     with engine.connect() as connection:
