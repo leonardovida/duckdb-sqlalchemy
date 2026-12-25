@@ -1332,21 +1332,36 @@ def _rename_columns_in_sql(sql: str, renames: Dict[str, str]) -> str:
 
 
 def _unqualify_columns(sql: str, table_name: str) -> str:
-    """Turn ``table.column`` into ``column``."""
+    """Turn ``table.column`` into ``column``, but not ``schema.function(...)``."""
+    types = _cast_type_spans(sql)
     parts = []
     kept = 0
     for match in _SQL_TOKEN_RE.finditer(sql):
         quoted, bare = match.groups()
         name = quoted.replace('""', '"') if quoted is not None else bare
-        dot = re.match(r"\s*\.\s*", sql[match.end() :])
+        if name is None or _fold(name) != _fold(str(table_name)):
+            continue
+        start, end = match.span()
+        before = sql[:start].rstrip()
+        dot = re.match(r"\s*\.\s*", sql[end:])
+        column = _SQL_TOKEN_RE.match(sql, end + dot.end()) if dot else None
         if (
-            name is not None
-            and dot is not None
-            and _fold(name) == _fold(str(table_name))
-            and not sql[: match.start()].rstrip().endswith(".")
+            dot is None
+            or column is None
+            or before.endswith((".", "::"))
+            or any(first <= start < last for first, last in types)
         ):
-            parts.append(sql[kept : match.start()])
-            kept = match.end() + dot.end()
+            continue
+        after = sql[column.end() :].lstrip()
+        column_name = (column.group(1) or "").replace('""', '"') or column.group(2)
+        if after.startswith("(") or (
+            # DuckDB reads the rest of table.struct.field as table.column when
+            # the column has the table's name.
+            after.startswith(".") and _fold(str(column_name)) == _fold(name)
+        ):
+            continue
+        parts.append(sql[kept:start])
+        kept = end + dot.end()
     return "".join(parts) + sql[kept:]
 
 
