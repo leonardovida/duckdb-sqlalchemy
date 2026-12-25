@@ -164,10 +164,23 @@ def _load_extension(conn: Any, name: str) -> None:
         conn.execute(f"LOAD {name}")
 
 
+class _DialectName:
+    """The name "duckdb". Reading it from a dialect registers Alembic support.
+
+    Alembic finds its implementation by this name, so programs that import
+    Alembic after they connect, as Optuna does, have it in time.
+    """
+
+    def __get__(self, instance: Any, owner: Any) -> str:
+        if instance is not None:
+            _register_alembic_support()
+        return "duckdb"
+
+
 class Dialect(ReflectionDialect):
     """SQLAlchemy dialect for DuckDB files, in-memory databases and MotherDuck."""
 
-    name = "duckdb"
+    name = _DialectName()
     driver = "duckdb_sqlalchemy"
     # Used without a DBAPI, as in offline migrations. psycopg2's style doubles
     # every % in the SQL.
@@ -237,8 +250,6 @@ class Dialect(ReflectionDialect):
     def __init__(
         self, exact_decimal_division: bool = False, *args: Any, **kwargs: Any
     ) -> None:
-        # Offline migrations never call initialize().
-        _register_alembic_support()
         kwargs["use_native_hstore"] = False
         super().__init__(*args, **kwargs)
         if not SQLALCHEMY_2:
@@ -902,6 +913,9 @@ class QuackDialect(Dialect):
         return False
 
 
+_tried_alembic_support = False
+
+
 def _register_alembic_support() -> None:
     """Register the Alembic implementation once Alembic has been imported.
 
@@ -909,8 +923,11 @@ def _register_alembic_support() -> None:
     application (for example the ``alembic`` command running ``env.py``) has
     imported it already.
     """
-    if "alembic" not in sys.modules or "duckdb_sqlalchemy.alembic_impl" in sys.modules:
+    global _tried_alembic_support
+    # Alembic sets __version__ at the end of its own import.
+    if _tried_alembic_support or not hasattr(sys.modules.get("alembic"), "__version__"):
         return
+    _tried_alembic_support = True
     try:
         from . import alembic_impl  # noqa: F401
     except Exception as exc:  # pragma: no cover - depends on the Alembic version

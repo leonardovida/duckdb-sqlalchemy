@@ -233,6 +233,24 @@ def test_impl_registers_when_dialect_is_imported_first() -> None:
     assert output == "DuckDBImpl"
 
 
+def test_impl_registers_when_alembic_is_imported_after_connecting() -> None:
+    # Optuna, for example, imports Alembic after it creates its tables.
+    output = _run(
+        """
+        import sys
+        import sqlalchemy as sa
+
+        connection = sa.create_engine("duckdb:///:memory:").connect()
+        assert "alembic" not in sys.modules
+
+        from alembic.migration import MigrationContext
+
+        print(type(MigrationContext.configure(connection).impl).__name__)
+        """
+    )
+    assert output == "DuckDBImpl"
+
+
 def test_user_defined_impl_keeps_precedence() -> None:
     output = _run(
         """
