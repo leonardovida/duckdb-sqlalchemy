@@ -603,6 +603,25 @@ def test_computed_defaults_recreate_only_tables_with_rows(
         assert len(conn.execute(text("SELECT made FROM items")).all()) == rows
 
 
+def test_added_constraint_does_not_replace_one_with_its_name(
+    make_engine: EngineFactory,
+) -> None:
+    engine = make_engine("duckdb:///:memory:")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE items (a INTEGER UNIQUE, CHECK (a > 0))"))
+    with engine.begin() as conn:
+        op = Operations(MigrationContext.configure(conn))
+        # DuckDB gave these names to the constraints above.
+        op.create_check_constraint("items_a_check", "items", "a < 100")
+        op.create_check_constraint("items_a_key", "items", "a <> 50")
+    for value in (0, 50, 100):
+        with pytest.raises(IntegrityError), engine.begin() as conn:
+            conn.execute(text(f"INSERT INTO items VALUES ({value})"))
+    inspector = inspect(engine)
+    assert len(inspector.get_check_constraints("items")) == 3
+    assert len(inspector.get_unique_constraints("items")) == 1
+
+
 @pytest.mark.parametrize("schema", [None, "logical"])
 def test_index_and_constraint_operations_follow_the_schema_translate_map(
     make_engine: EngineFactory, db_path: Path, schema: Optional[str]

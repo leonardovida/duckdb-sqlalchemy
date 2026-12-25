@@ -638,8 +638,9 @@ class DuckDBImpl(DefaultImpl):
         name = const.name
         try:
             with self._recreate(table.name, schema) as batch:
-                # Batch mode needs a name. DuckDB replaces it with its own.
-                const.name = name or "unnamed"
+                # Batch mode needs a name, and replaces a constraint that has the
+                # same one. DuckDB ignores it.
+                const.name = "_alembic_tmp_constraint"
                 batch.impl.add_constraint(const)
         finally:
             const.name = name
