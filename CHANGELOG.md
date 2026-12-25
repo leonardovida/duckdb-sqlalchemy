@@ -32,6 +32,7 @@ preserved from the upstream project for historical context.
 - Reflection now accepts the name of an attached database as `schema`, as DuckDB does. `schema="my_db"` means the `main` schema of `my_db`. Before, `CREATE TABLE my_db.t` worked but every lookup reported the table as missing, so `to_sql(..., schema="my_db", if_exists="append")` failed on the second run and `drop_all()` skipped the tables. [#294](https://github.com/leonardovida/duckdb-sqlalchemy/pull/294)
 - Alembic's `op.add_column()`, `op.alter_column()` and `op.drop_column()` now work in schemas whose name needs quotes, such as `schema='"my-db".main'`. They quoted the name twice and failed with `schema ... does not exist`. [#295](https://github.com/leonardovida/duckdb-sqlalchemy/pull/295)
 - Alembic autogenerate with `include_schemas=True` no longer proposes dropping and creating the tables of models with `schema="analytics"`. It matched them only when the models said `schema="app.analytics"`. [#296](https://github.com/leonardovida/duckdb-sqlalchemy/pull/296)
+- Lists and mappings can be written into the SQL with `literal_binds`. Creating a view or table from `read_csv([...])` or from a reader with `types={...}` or `nullstr=[...]` no longer fails with `No literal value renderer is available`. [#297](https://github.com/leonardovida/duckdb-sqlalchemy/pull/297)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 

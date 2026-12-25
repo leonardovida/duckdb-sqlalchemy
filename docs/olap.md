@@ -63,6 +63,18 @@ csv = read_csv(
 stmt = select(csv.c.event_id, csv.c.ts)
 ```
 
+To keep the result as a table or view, write the values into the SQL, because
+DuckDB's `CREATE` statements take no parameters:
+
+```python
+query = stmt.compile(engine, compile_kwargs={"literal_binds": True})
+with engine.begin() as conn:
+    conn.exec_driver_sql(f"CREATE VIEW events AS {query}")
+```
+
+SQLAlchemy 2.1 does the same with `CreateView(stmt, "events")` and
+`stmt.into("events")`.
+
 ## Other table functions
 
 Use `table_function` for any DuckDB table function that does not have a helper:

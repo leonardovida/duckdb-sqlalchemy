@@ -4,11 +4,21 @@ import datetime
 import decimal
 import json
 import math
-from typing import TYPE_CHECKING, Any, Callable, Iterable, List, Optional, Set, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+)
 
 from packaging.version import Version
+from sqlalchemy import literal, util
 from sqlalchemy import types as sqltypes
-from sqlalchemy import util
 from sqlalchemy.dialects.postgresql import INTERVAL
 from sqlalchemy.dialects.postgresql.base import PGCompiler
 from sqlalchemy.exc import CompileError
@@ -581,6 +591,32 @@ def _binary_literal(value: Any) -> str:
 
 
 class DuckDBNullType(sqltypes.NullType):
+    def literal_processor(self, dialect: Any) -> Any:
+        """Render the lists and mappings that table functions take as arguments."""
+
+        def process(value: Any) -> str:
+            if value is None:
+                return "NULL"
+            if isinstance(value, (list, tuple)):
+                return f"[{', '.join(map(process, value))}]"
+            if (
+                isinstance(value, Mapping)
+                and value
+                and all(isinstance(key, str) for key in value)
+            ):
+                fields = (f"{process(key)}: {process(value[key])}" for key in value)
+                return f"{{{', '.join(fields)}}}"
+            type_ = literal(value).type.dialect_impl(dialect)
+            render = type_.literal_processor(dialect)
+            if render is None or isinstance(type_, sqltypes.NullType):
+                raise CompileError(
+                    f"Cannot render {value!r} as a literal. Give it a type, for "
+                    "example with literal(value, type_)."
+                )
+            return render(value)
+
+        return process
+
     def result_processor(self, dialect: Any, coltype: object) -> Any:
         if coltype == "JSON":
             return sqltypes.JSON().result_processor(dialect, coltype)
