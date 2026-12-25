@@ -566,6 +566,44 @@ def test_autogenerate_compares_expression_indexes(
     ]
 
 
+def test_recreating_a_table_keeps_constraints_with_the_same_name(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    # DuckDB calls both CHECKs items_a_check, both UNIQUEs items_a_b_key and
+    # both foreign keys items_a_id_fkey.
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE p (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("CREATE TABLE q (id INTEGER PRIMARY KEY)"))
+        conn.execute(
+            text(
+                "CREATE TABLE items (a INTEGER CHECK (a > 0), a_b INTEGER UNIQUE, "
+                "b INTEGER, c INTEGER, UNIQUE (a, b), CHECK (a < 100), "
+                "FOREIGN KEY (a) REFERENCES p (id), FOREIGN KEY (a) REFERENCES q (id))"
+            )
+        )
+        conn.execute(text("CREATE INDEX ix_items_c ON items (c)"))
+
+    def constraints() -> list:
+        with engine.connect() as conn:
+            query = (
+                "SELECT constraint_text FROM duckdb_constraints() "
+                "WHERE table_name = 'items' ORDER BY ALL"
+            )
+            return list(conn.execute(text(query)).scalars())
+
+    before = constraints()
+    assert len(before) == 6
+    with engine.begin() as conn:
+        op = Operations(MigrationContext.configure(conn))
+        op.alter_column("items", "c", type_=BigInteger())
+    assert constraints() == before
+
+    inspector = inspect(engine)
+    checks = inspector.get_check_constraints("items")
+    assert {c["name"] for c in checks} == {"items_a_check", "items_a_check1"}
+
+
 def test_recreating_a_table_keeps_its_generated_columns(
     make_engine: EngineFactory, db_path: Path
 ) -> None:
