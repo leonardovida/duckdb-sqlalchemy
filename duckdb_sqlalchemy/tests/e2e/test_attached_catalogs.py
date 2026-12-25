@@ -4,6 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import (
     Column,
+    Enum,
     ForeignKey,
     Integer,
     MetaData,
@@ -131,3 +132,50 @@ def test_same_table_name_in_two_schemas_stays_separate(
             "staging",
             "x",
         ]
+
+
+def test_database_name_as_schema_finds_its_tables(
+    tmp_path: Path, db_path: Path, make_engine: EngineFactory
+) -> None:
+    engine = make_engine(db_path)
+    _attach(engine, tmp_path / "warehouse.duckdb")
+    # DuckDB reads warehouse.orders as warehouse.main.orders.
+    metadata = MetaData(schema="warehouse")
+    orders = Table(
+        "orders",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("state", Enum("open", "paid", name="order_state", metadata=metadata)),
+    )
+    metadata.create_all(engine)
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        assert conn.execute(
+            orders.insert().returning(orders.c.id), {"state": "open"}
+        ).all() == [(1,)]
+
+    inspector = inspect(engine)
+    assert inspector.get_table_names(schema="warehouse") == ["orders"]
+    assert inspector.has_table("ORDERS", schema="Warehouse")
+    assert inspector.get_pk_constraint("orders", schema="warehouse")[
+        "constrained_columns"
+    ] == ["id"]
+    reflected = MetaData()
+    reflected.reflect(engine, schema="warehouse")
+    assert reflected.tables["warehouse.orders"].columns.keys() == ["id", "state"]
+
+    metadata.drop_all(engine)
+    assert inspect(engine).get_table_names(schema="warehouse.main") == []
+
+
+def test_schema_goes_before_a_database_of_the_same_name(
+    tmp_path: Path, db_path: Path, make_engine: EngineFactory
+) -> None:
+    engine = make_engine(db_path)
+    _attach(engine, tmp_path / "warehouse.duckdb")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE warehouse.main.in_database (a INTEGER)")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE SCHEMA warehouse")
+        conn.exec_driver_sql("CREATE TABLE app.warehouse.in_schema (a INTEGER)")
+    assert inspect(engine).get_table_names(schema="warehouse") == ["in_schema"]

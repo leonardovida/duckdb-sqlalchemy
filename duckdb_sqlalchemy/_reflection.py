@@ -429,10 +429,10 @@ class ReflectionDialect(PGDialect_psycopg2):
     ) -> Tuple[str, Dict[str, str]]:
         """Build the catalog filter for a reflection query.
 
-        ``schema_name`` may be ``<db name>.<schema name>``. A bare schema name
-        resolves in the current database, falling back to the first attached
-        database that has it, because the same schema name (``main``) usually
-        exists in several catalogs. Without a schema, ``default_to_current_schema``
+        ``schema_name`` may be ``<db name>.<schema name>``. A bare name is a
+        schema in the current database, else an attached database, whose
+        default schema DuckDB then uses, else a schema in the first attached
+        database that has it. Without a schema, ``default_to_current_schema``
         limits the query to the current database and schema; otherwise the
         caller ranks rows by DuckDB's name resolution order.
         Relation queries may include temporary objects alongside that catalog
@@ -454,20 +454,34 @@ class ReflectionDialect(PGDialect_psycopg2):
 
         if schema_name is not None:
             # Schema and database names resolve case-insensitively, as tables do.
-            sql += f"AND {_same_name('schema_name', ':schema_name')}\n"
+            schema_filter = _same_name("schema_name", ":schema_name")
             params.update({"schema_name": schema_name})
             if database_name is None:
+                # An attached PostgreSQL database has "public" instead of "main".
                 database_filter = (
-                    "database_name = (\n"
-                    "    SELECT database_name FROM duckdb_schemas()\n"
-                    f"    WHERE {_same_name('schema_name', ':schema_name')}\n"
-                    "    ORDER BY database_name <> current_database(), database_name\n"
+                    f"({_same_name('database_name', ':schema_name')} "
+                    "AND schema_name IN ('main', 'public'))"
+                )
+                relation_filter = (
+                    "(database_name, schema_name) IN (\n"
+                    "    SELECT (database_name, schema_name) FROM duckdb_schemas()\n"
+                    f"    WHERE {schema_filter} OR {database_filter}\n"
+                    "    ORDER BY CASE\n"
+                    f"        WHEN database_name = current_database() AND {schema_filter}"
+                    " THEN 0\n"
+                    f"        WHEN {database_filter} THEN 1\n"
+                    "        ELSE 2\n"
+                    "    END, database_name, schema_name\n"
                     "    LIMIT 1\n"
                     ")"
                 )
                 if include_temporary:
-                    database_filter = f"(temporary OR {database_filter})"
-                sql += f"AND {database_filter}\n"
+                    relation_filter = (
+                        f"((temporary AND {schema_filter}) OR {relation_filter})"
+                    )
+                sql += f"AND {relation_filter}\n"
+            else:
+                sql += f"AND {schema_filter}\n"
         elif default_to_current_schema:
             if include_temporary:
                 sql += (
