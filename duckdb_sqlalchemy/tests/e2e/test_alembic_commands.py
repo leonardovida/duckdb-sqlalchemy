@@ -3,6 +3,7 @@
 import io
 import textwrap
 from pathlib import Path
+from typing import Optional
 
 import duckdb
 import pytest
@@ -15,6 +16,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     Float,
+    ForeignKey,
     Index,
     Integer,
     MetaData,
@@ -467,6 +469,33 @@ def test_alter_operations_in_a_quoted_schema(
     assert isinstance(y["type"], BigInteger)
     assert (y["nullable"], y["comment"]) == (False, "a comment")
     assert "4" in y["default"]
+
+
+@pytest.mark.parametrize("schema", [None, "analytics"])
+def test_foreign_key_actions_are_no_change(
+    schema: Optional[str], make_engine: EngineFactory, db_path: Path
+) -> None:
+    # DuckDB accepts RESTRICT but does not store it.
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE SCHEMA analytics")
+    metadata = MetaData(schema=schema)
+    parent = Table("parent", metadata, Column("id", Integer, primary_key=True))
+    restricted = ForeignKey(parent.c.id, ondelete="RESTRICT", onupdate="RESTRICT")
+    Table(
+        "child",
+        metadata,
+        Column("id", Integer, primary_key=True),
+        Column("parent_id", Integer, restricted),
+    )
+    metadata.create_all(engine)
+
+    assert _autogenerate_diffs(engine, metadata, include_schemas=True) == []
+
+    # DuckDB has no CASCADE, so a model that asks for it differs from the table.
+    restricted.constraint.ondelete = "CASCADE"
+    diffs = _autogenerate_diffs(engine, metadata, include_schemas=True)
+    assert [diff[0] for diff in diffs] == ["remove_fk", "add_fk"]
 
 
 @pytest.mark.parametrize("index", [None, "table", "column"])
