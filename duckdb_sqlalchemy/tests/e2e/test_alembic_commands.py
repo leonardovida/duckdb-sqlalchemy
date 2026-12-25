@@ -445,15 +445,16 @@ def test_backfill_and_constrain_a_column_in_one_migration(
         execute('UPDATE items SET "Price" = a * 2'),
         lambda op: op.alter_column("items", "Price", nullable=False),
         execute('UPDATE items SET "Price" = "Price" + 1'),
-        lambda op: op.create_index("ix_items_price", "items", ["Price"]),
+        lambda op: op.alter_column("items", "Price", new_column_name="cost"),
+        lambda op: op.create_index("ix_items_cost", "items", ["cost"]),
         execute("DELETE FROM items WHERE id = 2"),
         lambda op: op.add_column("items", Column("note", String)),
         lambda op: op.drop_column("items", "a"),
     )
     inspector = inspect(engine)
     columns = {c["name"]: c["nullable"] for c in inspector.get_columns("items")}
-    assert columns == {"id": False, "Price": False, "note": True}
-    assert [i["name"] for i in inspector.get_indexes("items")] == ["ix_items_price"]
+    assert columns == {"id": False, "cost": False, "note": True}
+    assert [i["name"] for i in inspector.get_indexes("items")] == ["ix_items_cost"]
     with engine.connect() as conn:
         assert conn.execute(text("SELECT * FROM items")).all() == [(1, 21, None)]
 
@@ -472,9 +473,10 @@ def test_backfill_and_constrain_a_column_in_one_migration(
             [(1, 11), (2, 20)],
         ),
         ("TRUNCATE items", []),
+        ('UPDATE /* it\'s */ main . "Items" AS i SET a = 5', [(1, 5), (2, 5)]),
     ],
 )
-def test_alter_after_statements_that_name_no_columns(
+def test_alter_after_other_statements_that_change_rows(
     make_engine: EngineFactory, change: str, rows: list
 ) -> None:
     engine = make_engine("duckdb:///:memory:")
@@ -491,26 +493,30 @@ def test_alter_after_statements_that_name_no_columns(
 
 
 @pytest.mark.parametrize(
-    "reference",
+    "change",
     [
-        "CREATE TABLE orders (item_id INTEGER REFERENCES items (id), note VARCHAR)",
-        "CREATE TABLE orders (item_id INTEGER, note VARCHAR)",
+        "UPDATE orders SET note = (SELECT a FROM items WHERE id = item_id)",
+        "DELETE FROM orders USING items WHERE id = item_id AND a > 0",
+        "INSERT INTO items SELECT 3, 30; UPDATE orders SET note = 'UPDATE items'",
     ],
 )
-def test_statements_that_only_read_a_table_do_not_block_its_migration(
-    make_engine: EngineFactory, db_path: Path, reference: str
+def test_statements_that_only_read_a_table_do_not_copy_it(
+    make_engine: EngineFactory, db_path: Path, change: str
 ) -> None:
     engine = make_engine(db_path)
+    statements: list = []
+    event.listen(engine, "before_cursor_execute", lambda *a: statements.append(a[2]))
     _run_on_items(
         engine,
-        lambda op: op.execute(reference),
-        lambda op: op.execute("INSERT INTO orders VALUES (1, NULL)"),
         lambda op: op.execute(
-            "UPDATE orders SET note = (SELECT a FROM items WHERE id = item_id)"
+            "CREATE TABLE orders (item_id INTEGER REFERENCES items (id), note VARCHAR)"
         ),
+        lambda op: op.execute("INSERT INTO orders VALUES (1, NULL)"),
+        lambda op: op.execute(change),
         lambda op: op.create_index("ix_items_a", "items", ["a"]),
         lambda op: op.add_column("items", Column("note", String)),
     )
+    assert not [sql for sql in statements if "_alembic_tmp" in sql]
     inspector = inspect(engine)
     assert [i["name"] for i in inspector.get_indexes("items")] == ["ix_items_a"]
     assert [c["name"] for c in inspector.get_columns("items")] == ["id", "a", "note"]

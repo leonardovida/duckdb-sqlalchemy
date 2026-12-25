@@ -176,8 +176,9 @@ class DuckDBImpl(DefaultImpl):
 
     def __init__(self, *args: Any, **kw: Any) -> None:
         super().__init__(*args, **kw)
-        # The names in every statement that changed rows in this transaction.
-        self._changed_names: Set[str] = set()
+        # Tables whose rows this transaction changed, and every name in the
+        # statements that did. Those include the changed columns.
+        self._changed_tables: Dict[str, Set[str]] = {}
         if (
             self.connection is not None
             and not self.as_sql
@@ -197,22 +198,26 @@ class DuckDBImpl(DefaultImpl):
 
     def _track_changes(self, connection: Any, _cursor: Any, sql: str, *_: Any) -> None:
         if _CHANGES_ROWS_RE.search(sql):
+            sql = _SQL_COMMENT_OR_STRING_RE.sub(lambda m: m.group(1) or " ", sql)
             names = _names_in_sql(sql)
             if _CHANGES_ALL_COLUMNS_RE.search(sql):
                 names.add("*")
-            self._mark_changed(connection, names)
+            for quoted, bare in _CHANGED_TABLE_RE.findall(sql):
+                self._mark_changed(connection, _unquote(quoted, bare), names)
 
-    def _mark_changed(self, connection: Any, names: Collection[str]) -> None:
+    def _mark_changed(
+        self, connection: Any, table_name: str, columns: Collection[str]
+    ) -> None:
         if connection.get_isolation_level() != "AUTOCOMMIT":
-            self._changed_names.update(names)
+            self._changed_tables.setdefault(_fold(table_name), set()).update(columns)
 
     def _forget_changes(self, _connection: Any) -> None:
-        self._changed_names.clear()
+        self._changed_tables.clear()
 
     def _rows_changed(self, table_name: str, columns: Collection[str] = ()) -> bool:
         """Whether this transaction changed the table, or one of ``columns``."""
-        names = self._changed_names
-        return _fold(str(table_name)) in names and (
+        names = self._changed_tables.get(_fold(str(table_name)))
+        return names is not None and (
             not columns
             or "*" in names
             or any(_fold(str(name)) in names for name in columns)
@@ -263,10 +268,10 @@ class DuckDBImpl(DefaultImpl):
         self, old_table_name: str, new_table_name: str, schema: Optional[str] = None
     ) -> None:
         # A changed table stays changed, and a batch replaces it with a copy.
-        if self._rows_changed(old_table_name):
-            self._changed_names.add(_fold(str(new_table_name)))
-        else:
-            self._changed_names.discard(_fold(str(new_table_name)))
+        changed = self._changed_tables.pop(_fold(str(old_table_name)), None)
+        self._changed_tables.pop(_fold(str(new_table_name)), None)
+        if changed is not None:
+            self._changed_tables[_fold(str(new_table_name))] = changed
         # DuckDB leaves the old name behind in the tables that a renamed table
         # references. Every later DELETE or DROP on them then fails with
         # "Table with name ... does not exist", also after reopening the file.
@@ -529,7 +534,7 @@ class DuckDBImpl(DefaultImpl):
         super().add_column(table_name, column, schema=schema, **kw)
         if updates_rows:
             self._mark_changed(
-                self.connection, {_fold(str(table_name)), _fold(str(column.name))}
+                self.connection, str(table_name), {_fold(str(column.name))}
             )
 
     def _has_constant_default(self, column: Any) -> bool:
@@ -560,6 +565,8 @@ class DuckDBImpl(DefaultImpl):
         changes = {
             key for key in ("nullable", "type_", "name") if kw.get(key) is not None
         }
+        if "name" in changes and self._rows_changed(table_name, (column_name,)):
+            self._changed_tables[_fold(str(table_name))].add(_fold(str(kw["name"])))
         # SET NOT NULL checks the column, so DuckDB 2.x rejects it after updates.
         changed = changes & {"nullable", "type_"} and self._must_copy_changed(
             table_name, schema, () if not _ALTERS_CHANGED_TABLES else (column_name,)
@@ -673,7 +680,7 @@ class DuckDBImpl(DefaultImpl):
         ) as batch:
             yield batch
         # The new table holds a copy without changed rows.
-        self._changed_names.discard(_fold(str(table_name)))
+        self._changed_tables.pop(_fold(str(table_name)), None)
 
     def drop_table(self, table: Any, **kw: Any) -> None:
         batch_tables = getattr(self, "_batch_tables", {})
@@ -1154,12 +1161,26 @@ _CHANGES_ROWS_RE = re.compile(
 _CHANGES_ALL_COLUMNS_RE = re.compile(
     r"\b(?:merge|insert\s+or\s+replace)\b", re.IGNORECASE
 )
+# The table in UPDATE t, DELETE FROM t, TRUNCATE t, MERGE INTO t or INSERT INTO t.
+_CHANGED_TABLE_RE = re.compile(
+    r"""\b(?:update(?!\s+set\b)|delete\s+from|truncate(?:\s+table)?|into)\s+"""
+    r"""(?:(?:"(?:[^"]|"")*"|\w+)\s*\.\s*)*(?:"((?:[^"]|"")*)"|(\w+))""",
+    re.IGNORECASE,
+)
+# The group keeps quoted identifiers, which can hold the start of a comment.
+_SQL_COMMENT_OR_STRING_RE = re.compile(
+    r"""("(?:[^"]|"")*")|'(?:[^']|'')*'|--[^\n]*|/\*.*?\*/""", re.DOTALL
+)
+
+
+def _unquote(quoted: str, bare: str) -> str:
+    return quoted.replace('""', '"') if quoted else bare
 
 
 def _names_in_sql(sql: str) -> Set[str]:
     """Every quoted or bare word outside string literals."""
     return {
-        _fold(quoted.replace('""', '"') if quoted else bare)
+        _fold(_unquote(quoted, bare))
         for quoted, bare in _SQL_TOKEN_RE.findall(sql)
         if quoted or bare
     }
