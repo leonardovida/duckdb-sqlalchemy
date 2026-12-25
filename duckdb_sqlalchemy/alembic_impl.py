@@ -31,7 +31,13 @@ from sqlalchemy import table as sql_table
 from sqlalchemy import types as sqltypes
 from sqlalchemy.exc import CompileError, DBAPIError, InvalidRequestError
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.schema import CheckConstraint, DropTable, Identity
+from sqlalchemy.schema import (
+    CheckConstraint,
+    DropTable,
+    ForeignKeyConstraint,
+    Identity,
+    UniqueConstraint,
+)
 from sqlalchemy.sql.elements import ColumnClause, TextClause, quoted_name
 
 from ._ddl import (
@@ -66,6 +72,9 @@ _previous_impl = _alembic_impl._impls.get("duckdb")
 
 # DuckDB 1.x rejects ALTER TABLE ... ADD COLUMN with NOT NULL.
 _ADDS_NOT_NULL_COLUMNS = duckdb_version >= Version("2.0.0.dev0")
+
+# DuckDB 1.x has no ALTER TABLE ... ADD UNIQUE.
+_ADDS_UNIQUE_CONSTRAINTS = duckdb_version >= Version("2.0.0.dev0")
 
 # DuckDB 1.x cannot commit most ALTER TABLE statements on a table whose rows
 # the same transaction updated or deleted.
@@ -196,6 +205,12 @@ class DuckDBImpl(DefaultImpl):
                 # connections of an engine copied by execution_options().
                 pass
 
+    def _physical_schema(self, table: Any) -> Optional[str]:
+        """The table's schema after ``schema_translate_map``, for reflection."""
+        if self.connection is None:
+            return table.schema
+        return self.connection.schema_for_object(table)
+
     def _track_changes(self, connection: Any, _cursor: Any, sql: str, *_: Any) -> None:
         if _CHANGES_ROWS_RE.search(sql):
             sql = _SQL_COMMENT_OR_STRING_RE.sub(lambda m: m.group(1) or " ", sql)
@@ -302,7 +317,7 @@ class DuckDBImpl(DefaultImpl):
         source = sql_table(
             old_table_name,
             *(sql_column(column.name) for column in columns),
-            schema=table.schema,
+            schema=self._physical_schema(table),
         )
         try:
             table.name = new_table_name
@@ -319,12 +334,11 @@ class DuckDBImpl(DefaultImpl):
         # Inspector methods take physical names, even on a connection with
         # schema_translate_map. Inspect the same table the batch will drop.
         inspector = None
-        source_schema = table.schema
+        source_schema = self._physical_schema(table)
         if not self.as_sql:
             assert self.connection is not None
             inspector = inspect(self.connection)
             assert isinstance(inspector, DuckDBInspector)
-            source_schema = self.connection.schema_for_object(table)
         # Replacing a table implicitly drops its triggers. Replaying the
         # catalog SQL cannot safely account for renamed or removed columns.
         if inspector is not None and duckdb_version >= Version("2.0.0.dev0"):
@@ -339,6 +353,7 @@ class DuckDBImpl(DefaultImpl):
         batch_tables = getattr(self, "_batch_tables", {})
         batch_tables[(new_table.schema, str(new_table.name))] = new_table
         self._batch_tables = batch_tables
+        _add_referenced_tables(new_table)
         for constraint in new_table.foreign_key_constraints:
             if constraint.referred_table.name in (table.name, new_table.name) and (
                 constraint.referred_table.schema == table.schema
@@ -444,7 +459,7 @@ class DuckDBImpl(DefaultImpl):
                 names.add(_fold(expression.name))
             else:
                 names |= _names_in_sql(str(expression)) - {_fold(table_name)}
-        schema = index.table.schema
+        schema = self._physical_schema(index.table)
         if names and self._must_copy_changed(table_name, schema, names):
             with self._recreate(table_name, schema):
                 pass
@@ -505,11 +520,16 @@ class DuckDBImpl(DefaultImpl):
             and not self._has_constant_default(column)
             and self._has_rows(table_name, schema)
         )
-        # DuckDB 1.x rejects ADD COLUMN ... NOT NULL, and DuckDB 2.x rejects it
-        # on a table that has an index or when it updates rows. Recreate the
-        # table there instead.
+        # DuckDB rejects ADD COLUMN with CHECK or a generated column. DuckDB 1.x
+        # also rejects NOT NULL, and DuckDB 2.x rejects it on a table that has an
+        # index or when it updates rows. Recreate the table there instead.
         if (
-            not _ALTERS_CHANGED_TABLES and self._must_copy_changed(table_name, schema)
+            column.computed is not None
+            or any(isinstance(item, CheckConstraint) for item in column.constraints)
+            or (
+                not _ALTERS_CHANGED_TABLES
+                and self._must_copy_changed(table_name, schema)
+            )
         ) or (
             column.nullable is False
             and (
@@ -598,6 +618,59 @@ class DuckDBImpl(DefaultImpl):
             options["new_column_name"] = kw["name"]
         with self._recreate(table_name, schema) as batch:
             batch.alter_column(column_name, **options)
+
+    # ALTER TABLE cannot add or drop most constraints, so these recreate the
+    # table as well.
+
+    def add_constraint(self, const: Any, **kw: Any) -> None:
+        table = const.table
+        schema = self._physical_schema(table)
+        if self.as_sql or not (
+            isinstance(const, (CheckConstraint, ForeignKeyConstraint))
+            or (isinstance(const, UniqueConstraint) and not _ADDS_UNIQUE_CONSTRAINTS)
+            or self._indexes_blocking_alter(table.name, schema) is not None
+            or self._must_copy_changed(table.name, schema)
+        ):
+            return super().add_constraint(const, **kw)
+        create_rule = getattr(const, "_create_rule", None)
+        if create_rule is not None and not create_rule(self):
+            return None
+        name = const.name
+        try:
+            with self._recreate(table.name, schema) as batch:
+                # Batch mode needs a name. DuckDB replaces it with its own.
+                const.name = name or "unnamed"
+                batch.impl.add_constraint(const)
+        finally:
+            const.name = name
+
+    def drop_constraint(self, const: Any, **kw: Any) -> None:
+        if self.as_sql:
+            return super().drop_constraint(const, **kw)
+        table = const.table
+        schema = self._physical_schema(table)
+        names = self._constraint_names(table.name, schema)
+        if const.name not in names:
+            if kw.get("if_exists"):
+                return None
+            raise alembic.util.CommandError(
+                f"Table {table.fullname!r} has no constraint {const.name!r}. DuckDB "
+                "ignores the names in your DDL and calls its constraints: "
+                f"{', '.join(names) or 'none'}."
+            )
+        with self._recreate(table.name, schema) as batch:
+            batch.impl.drop_constraint(const)
+
+    def _constraint_names(self, table_name: str, schema: Optional[str]) -> List[str]:
+        inspector = inspect(self.connection)
+        assert inspector is not None
+        constraints: List[Any] = [
+            inspector.get_pk_constraint(table_name, schema=schema),
+            *inspector.get_unique_constraints(table_name, schema=schema),
+            *inspector.get_foreign_keys(table_name, schema=schema),
+            *inspector.get_check_constraints(table_name, schema=schema),
+        ]
+        return [item["name"] for item in constraints if item["name"]]
 
     def _existing_column(
         self, table_name: str, column_name: str, schema: Optional[str]
@@ -1271,6 +1344,26 @@ def _index_uses_column(index: Dict[str, Any], column_name: str) -> bool:
 
 def _sql_uses_column(sql: str, column_name: str) -> bool:
     return _rename_columns_in_sql(sql, {_fold(column_name): ""}) != sql
+
+
+def _add_referenced_tables(new_table: Any) -> None:
+    """Complete the metadata of a batch with a ``schema_translate_map``.
+
+    Alembic puts copied foreign keys in the schema of the new table, but the
+    tables they reference in the schema that the original keys name.
+    """
+    tables = new_table.metadata.tables
+    for key in new_table.foreign_keys:
+        referenced, _, column_name = key.target_fullname.rpartition(".")
+        if referenced not in tables:
+            name = referenced
+            if new_table.schema:
+                name = referenced[len(new_table.schema) + 1 :]
+            schema.Table(name, new_table.metadata, schema=new_table.schema)
+        if column_name not in tables[referenced].columns:
+            tables[referenced].append_column(
+                schema.Column(column_name, sqltypes.NullType())
+            )
 
 
 def _discard_checks_on_dropped_columns(batch_impl: Any, table: Any) -> None:

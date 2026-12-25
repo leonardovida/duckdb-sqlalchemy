@@ -252,8 +252,8 @@ DuckDB does not support these, so the statements SQLAlchemy emits for them fail:
   outer transaction keeps its changes
 - adding FOREIGN KEY or CHECK constraints to an existing table
   (`ALTER TABLE ... ADD CONSTRAINT`), dropping constraints, and on DuckDB 1.x
-  adding UNIQUE constraints; see [Alembic integration](alembic.html) for a
-  batch-mode workaround
+  adding UNIQUE constraints. In [Alembic migrations](alembic.html) the dialect
+  recreates the table instead
 - `ON DELETE` and `ON UPDATE` actions, and deleting a parent row in the same
   transaction as its children. See [foreign keys](orm.html#foreign-keys)
 - `contains()` and `contained_by()` on `postgresql.JSONB`. Compare the members
