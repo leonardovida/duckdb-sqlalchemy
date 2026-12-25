@@ -11,6 +11,8 @@ from ._supports import duckdb_version
 
 # DuckDB before 1.5 binds integers beyond 64 bits as DOUBLE, which rounds them.
 _ROUNDS_INTEGERS = duckdb_version.release < (1, 5)
+# DuckDB before 2.0 drops a positive exponent and binds Decimal("1E+3") as 1.000.
+_DROPS_EXPONENTS = duckdb_version.release < (2, 0)
 
 # Types DuckDB binds itself. Checked by exact type for speed.
 _NATIVE_KINDS = frozenset(
@@ -20,11 +22,11 @@ _NATIVE_KINDS = frozenset(
         float,
         str,
         bytes,
-        Decimal,
         datetime.date,
         datetime.datetime,
         datetime.timedelta,
         *(() if _ROUNDS_INTEGERS else (int,)),
+        *(() if _DROPS_EXPONENTS else (Decimal,)),
     }
 )
 
@@ -33,7 +35,7 @@ def convert_parameters(value: Any, *, typed: bool = True) -> Any:
     """``value`` with every member DuckDB cannot bind replaced.
 
     These are NumPy scalars, times with a negative UTC offset and, before
-    DuckDB 1.5, integers beyond 64 bits. Other parameters are returned
+    DuckDB 2.0, some integers and decimals. Other parameters are returned
     unchanged. ``typed`` keeps float32 as FLOAT, so that a text column stores
     1.1 instead of 1.100000023841858, as DuckDB does for NumPy and Arrow data.
     """
@@ -53,6 +55,11 @@ def _bind_integer(value: int) -> Any:
         return value
     kind = _HUGEINT if value < 2**127 else _UHUGEINT
     return duckdb.Value(str(int(value)), kind)
+
+
+def without_exponent(value: Decimal) -> Decimal:
+    # str() writes a positive exponent as "E+" and is faster than as_tuple().
+    return Decimal(format(value, "f")) if "E+" in str(value) else value
 
 
 def _bind(value: Any, typed: bool) -> Any:
@@ -75,6 +82,8 @@ def _bind(value: Any, typed: bool) -> Any:
         return members
     if _ROUNDS_INTEGERS and isinstance(value, int):
         return _bind_integer(value)
+    if isinstance(value, Decimal):
+        return without_exponent(value) if _DROPS_EXPONENTS else value
     if isinstance(value, datetime.time):
         return _bind_time(value)
     dtype = getattr(value, "dtype", None)
