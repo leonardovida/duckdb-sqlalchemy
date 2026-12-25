@@ -9,6 +9,7 @@ from typing import (
     Any,
     Callable,
     Iterable,
+    Iterator,
     List,
     Mapping,
     Optional,
@@ -25,11 +26,17 @@ from sqlalchemy.exc import CompileError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.dml import UpdateBase
-from sqlalchemy.sql.elements import BindParameter, Cast, ColumnClause
+from sqlalchemy.sql.elements import (
+    BindParameter,
+    Cast,
+    ColumnClause,
+    TableValuedColumn,
+    _truncated_label,
+)
 from sqlalchemy.sql.functions import FunctionElement
 from sqlalchemy.sql.selectable import CompoundSelect, Select, TableClause, TableSample
 
-from ._supports import SQLALCHEMY_2, SQLALCHEMY_VERSION, processors
+from ._supports import SQLALCHEMY_2, SQLALCHEMY_VERSION, duckdb_version, processors
 from .datatypes import DuckDBInteger, UHugeInteger, VarInt, _process_decimal_bind
 
 
@@ -88,6 +95,10 @@ _JSON_KEY_FUNCTIONS = {
 }
 
 
+# Table functions whose rows are plain values in DuckDB 2.0.
+_SCALAR_TABLE_FUNCTIONS = frozenset({"unnest", "generate_series", "range"})
+
+
 def _bind_keys(elements: Iterable[Any]) -> Set[str]:
     return {
         node.key
@@ -98,12 +109,7 @@ def _bind_keys(elements: Iterable[Any]) -> Set[str]:
 
 
 class DuckDBCompiler(PGCompiler):
-    @util.memoized_property
-    def _constant_binds(self) -> Set[str]:
-        # A bind key can occur both in a filter and in a constant-only clause.
-        # SQLAlchemy needs the same rendering mode at every occurrence, even
-        # when the first use precedes a subquery's LIMIT or TABLESAMPLE.
-        keys: Set[str] = set()
+    def _statement_nodes(self) -> Iterator[Any]:
         # Shared subqueries can have many references. Walk each node at
         # most once, and stop at leaf columns and bind parameters.
         pending: List[Any] = [entry["selectable"] for entry in self.stack]
@@ -113,6 +119,17 @@ class DuckDBCompiler(PGCompiler):
             if id(node) in seen:
                 continue
             seen.add(id(node))
+            yield node
+            if not isinstance(node, (ColumnClause, BindParameter, TableClause)):
+                pending.extend(node.get_children())
+
+    @util.memoized_property
+    def _constant_binds(self) -> Set[str]:
+        # A bind key can occur both in a filter and in a constant-only clause.
+        # SQLAlchemy needs the same rendering mode at every occurrence, even
+        # when the first use precedes a subquery's LIMIT or TABLESAMPLE.
+        keys: Set[str] = set()
+        for node in self._statement_nodes():
             if isinstance(node, TableSample):
                 for arg in (*node._get_method().clauses, node.seed):
                     if isinstance(arg, BindParameter):
@@ -122,9 +139,32 @@ class DuckDBCompiler(PGCompiler):
                     node._fetch_clause, BindParameter
                 ):
                     keys.add(node._fetch_clause.key)
-            if not isinstance(node, (ColumnClause, BindParameter, TableClause)):
-                pending.extend(node.get_children())
         return keys
+
+    @util.memoized_property
+    def _scalar_aliases(self) -> Set[str]:
+        return {
+            node.scalar_alias.name
+            for node in self._statement_nodes()
+            if isinstance(node, TableValuedColumn)
+        }
+
+    def visit_table_valued_alias(self, element: Any, **kw: Any) -> str:
+        sql = super().visit_table_valued_alias(element, **kw)
+        # FROM unnest(...) AS v makes v a STRUCT of the row before DuckDB 2.0,
+        # so name its only column v as well.
+        if (
+            duckdb_version.major < 2
+            and kw.get("asfrom")
+            and not element._render_derived
+            and getattr(element.element, "name", "").lower() in _SCALAR_TABLE_FUNCTIONS
+            and element.name in self._scalar_aliases
+        ):
+            name = element.name
+            if isinstance(name, _truncated_label):
+                name = self._truncated_identifier("alias", name)
+            sql += f"({self.preparer.quote(name)})"
+        return sql
 
     @util.memoized_property
     def _returning_binds(self) -> Set[str]:
