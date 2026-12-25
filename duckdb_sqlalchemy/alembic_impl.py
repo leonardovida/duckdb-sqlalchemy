@@ -704,6 +704,29 @@ class DuckDBImpl(DefaultImpl):
             )
         return _normalize_index_sql(sql)
 
+    def correct_for_autogen_foreignkeys(
+        self, conn_fks: Set[Any], metadata_fks: Set[Any]
+    ) -> None:
+        # DuckDB accepts RESTRICT but does not store it, so the same key was
+        # dropped and added again on every run.
+        def columns(key: Any) -> Tuple[Any, ...]:
+            return tuple(
+                (
+                    element.parent.name,
+                    element.column.table.schema,
+                    element.column.table.name,
+                    element.column.name,
+                )
+                for element in key.elements
+            )
+
+        declared = {columns(key): key for key in metadata_fks}
+        for key in conn_fks:
+            model_key = declared.get(columns(key))
+            if model_key is not None:
+                for option in ("onupdate", "ondelete", "deferrable", "initially"):
+                    setattr(key, option, getattr(model_key, option))
+
     def correct_for_autogen_constraints(
         self,
         conn_uniques: Any,
