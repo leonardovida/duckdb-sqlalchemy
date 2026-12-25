@@ -142,9 +142,9 @@ class DuckDBCompiler(PGCompiler):
         return keys
 
     @util.memoized_property
-    def _scalar_aliases(self) -> Set[str]:
+    def _scalar_aliases(self) -> Set[Any]:
         return {
-            node.scalar_alias.name
+            node.scalar_alias
             for node in self._statement_nodes()
             if isinstance(node, TableValuedColumn)
         }
@@ -158,7 +158,7 @@ class DuckDBCompiler(PGCompiler):
             and kw.get("asfrom")
             and not element._render_derived
             and getattr(element.element, "name", "").lower() in _SCALAR_TABLE_FUNCTIONS
-            and element.name in self._scalar_aliases
+            and element in self._scalar_aliases
         ):
             name = element.name
             if isinstance(name, _truncated_label):

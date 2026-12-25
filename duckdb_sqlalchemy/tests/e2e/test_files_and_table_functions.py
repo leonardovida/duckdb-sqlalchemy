@@ -21,6 +21,7 @@ from sqlalchemy import (
     func,
     select,
     text,
+    true,
 )
 
 from ... import (
@@ -456,6 +457,11 @@ def test_column_valued_functions_return_plain_values(
         series = func.generate_series(1, 2).alias("s")
         query = select(text("s.generate_series")).select_from(series)
         assert sorted(conn.execute(query).scalars()) == [1, 2]
+        # So it does next to a column_valued() function with the same alias.
+        plain = select(func.range(1).column_valued("s")).subquery()
+        series = func.generate_series(1, 2).table_valued("generate_series", name="s")
+        both = plain.join(select(series.c[0]).subquery(), true())
+        assert sorted(conn.execute(select(both)).all()) == [(0, 1), (0, 2)]
 
 
 def test_preload_extensions_accepts_a_single_name(make_engine: EngineFactory) -> None:
