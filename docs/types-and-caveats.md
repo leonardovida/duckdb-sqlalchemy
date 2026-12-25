@@ -365,7 +365,11 @@ from sqlalchemy import Column, Integer, MetaData, Table
 users = Table("users", MetaData(), Column("id", Integer, primary_key=True))
 ```
 
-A plain `Identity()` on such a key is backed the same way.
+A plain `Identity()` is backed the same way on any column,
+also outside the primary key.
+`Identity()` options such as `start=100` raise `CompileError`.
+Use an explicit `Sequence` for those.
+
 To choose the sequence's name, pass `duckdb_sequence_name` to the column,
 for example to match the `SEQUENCE NAME` of a PostgreSQL identity column that clients
 call `nextval()` on:
@@ -385,8 +389,8 @@ Unlike the implicit `<table>_<column>_seq`,
 it is created without `IF NOT EXISTS`,
 so creating the table fails if a sequence of that name already exists,
 rather than adopting one another table may use.
-`duckdb_sequence_name` on a column that is not an autoincrement integer primary key
-raises `CompileError` before anything is created for that table.
+`duckdb_sequence_name` on a column that is neither an autoincrement integer primary key
+nor an `Identity()` column raises `CompileError` before anything is created for that table.
 The name is a plain sequence name, not a qualified one:
 `"app.seq_users"` creates a sequence whose name contains a dot.
 To place the sequence in a schema, set `schema` on the table.

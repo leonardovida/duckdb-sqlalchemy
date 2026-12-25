@@ -29,10 +29,11 @@ from sqlalchemy import table as sql_table
 from sqlalchemy import types as sqltypes
 from sqlalchemy.exc import CompileError
 from sqlalchemy.ext.compiler import compiles
-from sqlalchemy.schema import DropTable
+from sqlalchemy.schema import DropTable, Identity
 from sqlalchemy.sql.elements import TextClause
 
 from ._ddl import (
+    _check_identity_options,
     _column_needs_implicit_sequence,
     _escape_text_binds,
     _get_reserved_words,
@@ -63,6 +64,18 @@ _previous_impl = _alembic_impl._impls.get("duckdb")
 
 # DuckDB 1.x rejects ALTER TABLE ... ADD COLUMN with NOT NULL.
 _ADDS_NOT_NULL_COLUMNS = duckdb_version >= Version("2.0.0.dev0")
+
+
+def _is_sequence_default(server_default: Any) -> bool:
+    return str(getattr(server_default, "arg", "")).lower().startswith("nextval(")
+
+
+def _use_sequence_default(column: Any, default: str) -> None:
+    """Give a column a ``nextval`` default instead of an implicit sequence."""
+    column.server_default = schema.DefaultClause(text(_escape_text_binds(default)))
+    column.identity = None
+    # duckdb_sequence_name is only for columns with an implicit sequence.
+    column.dialect_options["duckdb"]["sequence_name"] = None
 
 
 def _float_width(ddl: str) -> int:
@@ -279,16 +292,39 @@ class DuckDBImpl(DefaultImpl):
         }
         for column in implicit:
             default = defaults.get(source_names.get(column.name, column.name))
-            if default and default.lower().startswith("nextval("):
-                column.server_default = schema.DefaultClause(
-                    text(_escape_text_binds(default))
+            if not default or not default.lower().startswith("nextval("):
+                # Name the sequence after this table, not the temporary one.
+                default = self._create_sequence(
+                    table.name,
+                    column.name,
+                    source_schema,
+                    column.dialect_options["duckdb"]["sequence_name"],
                 )
-                # A copy_from column keeps duckdb_sequence_name, which would
-                # now reject the column as not backed by an implicit sequence.
-                column.dialect_options["duckdb"]["sequence_name"] = None
-                preserved = getattr(self, "_preserved_batch_sequences", set())
-                preserved.add(table)
-                self._preserved_batch_sequences = preserved
+            _use_sequence_default(column, default)
+        preserved = getattr(self, "_preserved_batch_sequences", set())
+        preserved.add(table)
+        self._preserved_batch_sequences = preserved
+
+    def _create_sequence(
+        self,
+        table_name: str,
+        column_name: str,
+        schema_name: Optional[str],
+        sequence_name: Optional[str] = None,
+    ) -> str:
+        """Create the sequence behind a column and return its ``nextval`` default."""
+        column: Any = schema.Column(
+            column_name,
+            sqltypes.Integer,
+            Identity(),
+            duckdb_sequence_name=sequence_name,
+        )
+        schema.Table(table_name, schema.MetaData(), column, schema=schema_name)
+        name = _implicit_sequence_ddl_name(self.dialect.identifier_preparer, column)
+        prefix = "CREATE SEQUENCE" + (" IF NOT EXISTS" if sequence_name is None else "")
+        self._exec(schema.DDL(f"{prefix} {name}".replace("%", "%%")))
+        compiler = self.dialect.statement_compiler(self.dialect, None)
+        return f"nextval({compiler.render_literal_value(name, sqltypes.String())})"
 
     # DuckDB rejects DROP COLUMN, RENAME COLUMN, type and nullability changes
     # on a table that has an index, even after DROP INDEX in the same
@@ -323,13 +359,25 @@ class DuckDBImpl(DefaultImpl):
     def add_column(
         self, table_name: str, column: Any, schema: Optional[str] = None, **kw: Any
     ) -> None:
+        if getattr(column, "identity", None) is not None:
+            _check_identity_options(column.identity)
+            default = self._create_sequence(
+                table_name,
+                column.name,
+                schema,
+                column.dialect_options["duckdb"]["sequence_name"],
+            )
+            column = column._copy()
+            _use_sequence_default(column, default)
         # DuckDB 1.x rejects ADD COLUMN ... NOT NULL, and DuckDB 2.x rejects it
-        # on a table that has an index. Recreate the table there instead.
+        # on a table that has an index or with a nextval() default. Recreate the
+        # table there instead.
         if (
             column.nullable is False
             and not self.as_sql
             and (
                 not _ADDS_NOT_NULL_COLUMNS
+                or _is_sequence_default(column.server_default)
                 or self._indexes_blocking_alter(table_name, schema) is not None
             )
         ):
@@ -349,6 +397,13 @@ class DuckDBImpl(DefaultImpl):
 
     def alter_column(self, table_name: str, column_name: str, **kw: Any) -> None:
         schema = kw.get("schema")
+        if isinstance(kw.get("server_default"), Identity):
+            _check_identity_options(kw["server_default"])
+            default = self._create_sequence(table_name, column_name, schema)
+            kw["server_default"] = text(_escape_text_binds(default))
+        if isinstance(kw.get("existing_server_default"), Identity):
+            # DuckDB has a plain default there. Alembic has no DDL for Identity.
+            kw["existing_server_default"] = None
         blocked = any(kw.get(key) is not None for key in ("nullable", "type_", "name"))
         if not blocked or self._indexes_blocking_alter(table_name, schema) is None:
             return super().alter_column(table_name, column_name, **kw)
@@ -465,6 +520,16 @@ class DuckDBImpl(DefaultImpl):
             self._duckdb_spelling(rendered_inspector_default),
             self._duckdb_spelling(rendered_metadata_default),
         )
+
+    def _compare_identity_default(
+        self, metadata_identity: Any, inspector_identity: Any
+    ) -> Any:
+        # Used before Alembic 1.18. See _compare_identity below.
+        if not isinstance(inspector_identity, schema.DefaultClause):
+            return super()._compare_identity_default(
+                metadata_identity, inspector_identity
+            )
+        return set(), set(), not _is_sequence_default(inspector_identity)
 
     def _duckdb_spelling(self, expression: str) -> str:
         """``expression`` as DuckDB writes it in the catalog, without running it.
@@ -944,6 +1009,32 @@ def _discard_duplicate_schemas(autogen_context: Any, schemas: Set[Any]) -> None:
 
 if hasattr(alembic.util, "DispatchPriority"):
     # Alembic 1.18+ runs a dialect's comparators before the default ones.
+    @_comparators.dispatch_for(
+        "column",
+        qualifier="duckdb",
+        priority=alembic.util.DispatchPriority.FIRST,
+        subgroup="server_default",
+    )
+    def _compare_identity(
+        autogen_context: Any,
+        alter_column_op: Any,
+        schema: Any,
+        tname: Any,
+        cname: Any,
+        conn_col: Any,
+        metadata_col: Any,
+    ) -> Any:
+        # Alembic accepts only a reflected Identity here. DuckDB reflects the
+        # default of the column's sequence instead.
+        default = conn_col.server_default
+        if metadata_col.identity is None or default is None:
+            return alembic.util.PriorityDispatchResult.CONTINUE
+        alter_column_op.existing_server_default = default
+        compares = autogen_context.migration_context._user_compare_server_default
+        if compares is not False and not _is_sequence_default(default):
+            alter_column_op.modify_server_default = metadata_col.server_default
+        return alembic.util.PriorityDispatchResult.STOP
+
     @_comparators.dispatch_for(
         "schema", qualifier="duckdb", priority=alembic.util.DispatchPriority.FIRST
     )

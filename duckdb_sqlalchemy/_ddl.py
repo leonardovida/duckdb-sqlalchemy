@@ -117,27 +117,7 @@ class DuckDBIdentifierPreparer(PGIdentifierPreparer):
         return self.format_schema(schema)
 
 
-def _column_needs_implicit_sequence(column: Any) -> bool:
-    """Columns that PostgreSQL would render as SERIAL/BIGSERIAL.
-
-    DuckDB has no SERIAL type, so these columns are backed by an explicitly
-    created sequence instead (see :class:`DuckDBDDLCompiler` and the
-    ``before_create``/``after_drop`` hooks below).
-    """
-    table = getattr(column, "table", None)
-    if table is None:
-        return False
-    if not column.primary_key or column is not table._autoincrement_column:
-        return False
-    if column.default is not None and not (
-        isinstance(column.default, sa_schema.Sequence) and column.default.optional
-    ):
-        return False
-    if column.server_default is not None and not isinstance(
-        column.server_default, sa_schema.Identity
-    ):
-        return False
-    identity = getattr(column, "identity", None)
+def _check_identity_options(identity: Any) -> None:
     if identity is not None and (
         any(
             getattr(identity, option, None) is not None
@@ -158,6 +138,31 @@ def _column_needs_implicit_sequence(column: Any) -> bool:
         raise CompileError(
             "DuckDB cannot honor Identity options; use an explicit Sequence"
         )
+
+
+def _column_needs_implicit_sequence(column: Any) -> bool:
+    """Columns that PostgreSQL would render as SERIAL/BIGSERIAL or IDENTITY.
+
+    DuckDB has neither, so these columns are backed by an explicitly created
+    sequence instead (see :class:`DuckDBDDLCompiler` and the
+    ``before_create``/``after_drop`` hooks below).
+    """
+    table = getattr(column, "table", None)
+    if table is None:
+        return False
+    if getattr(column, "identity", None) is None and (
+        not column.primary_key or column is not table._autoincrement_column
+    ):
+        return False
+    if column.default is not None and not (
+        isinstance(column.default, sa_schema.Sequence) and column.default.optional
+    ):
+        return False
+    if column.server_default is not None and not isinstance(
+        column.server_default, sa_schema.Identity
+    ):
+        return False
+    _check_identity_options(getattr(column, "identity", None))
     return True
 
 
@@ -265,10 +270,10 @@ def _check_sequence_name_option(column: Any) -> None:
         column
     ) is not None and not _column_needs_implicit_sequence(column):
         raise CompileError(
-            f"duckdb_sequence_name is set on column {column}, but DuckDB "
-            "creates a sequence only for an autoincrement integer "
-            "primary key. Remove duckdb_sequence_name, or declare an "
-            "explicit Sequence."
+            f"duckdb_sequence_name is set on column {column}, but the dialect "
+            "creates a sequence only for an autoincrement integer primary key "
+            "or an Identity() column. Remove duckdb_sequence_name, or declare "
+            "an explicit Sequence."
         )
 
 
