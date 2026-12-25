@@ -8,6 +8,23 @@ preserved from the upstream project for historical context.
 
 ## Unreleased
 
+## [2.0.1.11](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.10...v2.0.1.11) (2026-12-25)
+
+### Highlights
+
+- Alembic migrations work on tables with constraints, indexes or rows that the same migration changed. `op.create_check_constraint()`, `op.create_foreign_key()`, `op.drop_constraint()`, type changes of constrained columns and `NOT NULL` columns with a `now()` default recreate the table where DuckDB has no `ALTER TABLE` for them. [#305](https://github.com/leonardovida/duckdb-sqlalchemy/pull/305), [#307](https://github.com/leonardovida/duckdb-sqlalchemy/pull/307), [#308](https://github.com/leonardovida/duckdb-sqlalchemy/pull/308)
+- A recreated table keeps every constraint. Constraints of the same kind on the same column share a name in DuckDB, and all but one of them were silently lost. [#298](https://github.com/leonardovida/duckdb-sqlalchemy/pull/298)
+- Alembic autogenerate no longer repeats the same changes on every run for lists, dates and `CASE` expressions as defaults, `postgresql.TIMESTAMP(precision=n)` columns, foreign keys with `RESTRICT` and models with `schema="analytics"`. [#285](https://github.com/leonardovida/duckdb-sqlalchemy/pull/285), [#287](https://github.com/leonardovida/duckdb-sqlalchemy/pull/287), [#296](https://github.com/leonardovida/duckdb-sqlalchemy/pull/296), [#299](https://github.com/leonardovida/duckdb-sqlalchemy/pull/299)
+- `RETURNING` accepts values, `Identity()` works on any column, and an attached database works as `schema`. [#290](https://github.com/leonardovida/duckdb-sqlalchemy/pull/290), [#291](https://github.com/leonardovida/duckdb-sqlalchemy/pull/291), [#294](https://github.com/leonardovida/duckdb-sqlalchemy/pull/294)
+- MotherDuck Flights can follow a GitHub folder, and new helpers list who can use a Flight, Dive or Guide. [#271](https://github.com/leonardovida/duckdb-sqlalchemy/pull/271)
+
+### Upgrading from 2.0.1.10
+
+1. Upgrade the package, for example with `pip install --upgrade duckdb-sqlalchemy`.
+2. Review the [behavior changes](https://leonardovida.github.io/duckdb-sqlalchemy/breaking-changes.html). More Alembic operations recreate the table, which needs time and space for a copy of its rows.
+3. Compare the constraints of tables that an Alembic migration recreated with an earlier version with your models. Some `CHECK`, `UNIQUE` or foreign key constraints can be missing.
+4. Review the next migration that Alembic autogenerate creates. Changes that it repeated on every run are gone.
+
 ### Features
 
 - Keep a MotherDuck Flight in sync with a GitHub folder with `md_link_flight_to_github()`, `md_pause_flight_github_link()`, `md_resume_flight_github_link()` and `md_unlink_flight_from_github()`. Pass `include_github_link=True` to `md_list_flights()` or `md_get_flight()` to read the state of a link. These need an updated MotherDuck extension for DuckDB 2.0.1. [#271](https://github.com/leonardovida/duckdb-sqlalchemy/pull/271)
