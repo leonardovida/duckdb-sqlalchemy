@@ -632,8 +632,9 @@ def test_index_and_constraint_operations_follow_the_schema_translate_map(
         conn.execute(text("CREATE TABLE tenant.parents (id INTEGER PRIMARY KEY)"))
         conn.execute(text("CREATE TABLE tenant.items (a INTEGER, b INTEGER UNIQUE)"))
         conn.execute(text("CREATE INDEX ix_items_b ON tenant.items (b)"))
+    # The second entry fails the test when a name is translated twice.
     with engine.connect().execution_options(
-        schema_translate_map={schema: "tenant"}
+        schema_translate_map={schema: "tenant", "tenant": "other"}
     ) as conn:
         op = Operations(MigrationContext.configure(conn))
         op.create_unique_constraint("uq", "items", ["a"], schema=schema)

@@ -743,16 +743,28 @@ class DuckDBImpl(DefaultImpl):
 
     @contextmanager
     def _recreate(self, table_name: str, schema: Optional[str]) -> Iterator[Any]:
+        """A batch that replaces the table, in the schema with this real name."""
         from alembic.migration import MigrationContext
         from alembic.operations import Operations
 
-        context = MigrationContext.configure(
-            self.connection, opts={"duckdb_recreating": True}
+        assert self.connection is not None
+        # The batch takes its names from the catalog, so it must not translate
+        # them. Alembic does not translate the names in ALTER TABLE either.
+        translate_map = self.connection.get_execution_options().get(
+            "schema_translate_map"
         )
-        with Operations(context).batch_alter_table(
-            table_name, schema=schema, recreate="always"
-        ) as batch:
-            yield batch
+        # SQLAlchemy 1.4 returns a copy of the connection.
+        connection = self.connection.execution_options(schema_translate_map=None)
+        context = MigrationContext.configure(
+            connection, opts={"duckdb_recreating": True}
+        )
+        try:
+            with Operations(context).batch_alter_table(
+                table_name, schema=schema, recreate="always"
+            ) as batch:
+                yield batch
+        finally:
+            self.connection.execution_options(schema_translate_map=translate_map)
         # The new table holds a copy without changed rows.
         self._changed_tables.pop(_fold(str(table_name)), None)
 
@@ -1348,10 +1360,11 @@ def _sql_uses_column(sql: str, column_name: str) -> bool:
 
 
 def _add_referenced_tables(new_table: Any) -> None:
-    """Complete the metadata of a batch with a ``schema_translate_map``.
+    """Add the tables that the foreign keys of a batch reference to its metadata.
 
     Alembic puts copied foreign keys in the schema of the new table, but the
-    tables they reference in the schema that the original keys name.
+    tables they reference in the schema that the original keys name. The two
+    differ with a ``schema_translate_map``.
     """
     tables = new_table.metadata.tables
     for key in new_table.foreign_keys:
