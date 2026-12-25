@@ -3,7 +3,7 @@
 import io
 import textwrap
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Optional
 
 import duckdb
 import pytest
@@ -383,6 +383,161 @@ def test_failed_batch_reports_the_reason_and_keeps_the_table(
     assert inspect(engine).get_table_names() == ["items"]
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM items")).scalar() == 2
+
+
+def _run_on_items(engine: Engine, *steps: Callable[[Operations], Any]) -> None:
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE items (id INTEGER PRIMARY KEY, a INTEGER)"))
+        conn.execute(text("INSERT INTO items VALUES (1, 10), (2, 20)"))
+    with engine.begin() as conn:
+        op = Operations(MigrationContext.configure(conn))
+        for step in steps:
+            step(op)
+
+
+def test_columns_with_computed_defaults_and_later_changes_in_one_migration(
+    make_engine: EngineFactory, db_path: Path
+) -> None:
+    def timestamp(name: str, nullable: bool = True) -> Column:
+        return Column(name, DateTime, server_default=func.now(), nullable=nullable)
+
+    engine = make_engine(db_path)
+    _run_on_items(
+        engine,
+        lambda op: op.add_column("items", timestamp("created_at", nullable=False)),
+        lambda op: op.add_column("items", timestamp("updated_at")),
+        lambda op: op.add_column("items", timestamp("seen_at")),
+        lambda op: op.create_index("ix_items_seen_at", "items", ["seen_at"]),
+        lambda op: op.drop_column("items", "a"),
+    )
+    inspector = inspect(engine)
+    columns = {c["name"]: c["nullable"] for c in inspector.get_columns("items")}
+    assert columns == {
+        "id": False,
+        "created_at": False,
+        "updated_at": True,
+        "seen_at": True,
+    }
+    assert [i["name"] for i in inspector.get_indexes("items")] == ["ix_items_seen_at"]
+    with engine.connect() as conn:
+        rows = conn.execute(text("SELECT * FROM items ORDER BY id")).all()
+    assert [row[0] for row in rows] == [1, 2]
+    assert all(None not in row for row in rows)
+
+
+@pytest.mark.skipif(
+    Version(duckdb.__version__) < Version("1.4"),
+    reason="DuckDB 1.3 cannot commit DDL on a table with updated rows",
+)
+@pytest.mark.parametrize("use_bind", [False, True])
+def test_backfill_and_constrain_a_column_in_one_migration(
+    make_engine: EngineFactory, db_path: Path, use_bind: bool
+) -> None:
+    def execute(sql: str) -> Callable[[Operations], Any]:
+        if use_bind:
+            return lambda op: op.get_bind().execute(text(sql))
+        return lambda op: op.execute(sql)
+
+    engine = make_engine(db_path)
+    _run_on_items(
+        engine,
+        lambda op: op.add_column("items", Column("Price", Integer)),
+        execute('UPDATE items SET "Price" = a * 2'),
+        lambda op: op.alter_column("items", "Price", nullable=False),
+        execute('UPDATE items SET "Price" = "Price" + 1'),
+        lambda op: op.alter_column("items", "Price", new_column_name="cost"),
+        lambda op: op.create_index("ix_items_cost", "items", ["cost"]),
+        execute("DELETE FROM items WHERE id = 2"),
+        lambda op: op.add_column("items", Column("note", String)),
+        lambda op: op.drop_column("items", "a"),
+    )
+    inspector = inspect(engine)
+    columns = {c["name"]: c["nullable"] for c in inspector.get_columns("items")}
+    assert columns == {"id": False, "cost": False, "note": True}
+    assert [i["name"] for i in inspector.get_indexes("items")] == ["ix_items_cost"]
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT * FROM items")).all() == [(1, 21, None)]
+
+
+@pytest.mark.skipif(
+    Version(duckdb.__version__) < Version("1.4"),
+    reason="DuckDB 1.3 cannot commit DDL on a table with updated rows",
+)
+@pytest.mark.parametrize(
+    "change, rows",
+    [
+        ("INSERT OR REPLACE INTO items VALUES (1, 11)", [(1, 11), (2, 20)]),
+        (
+            "MERGE INTO items USING (SELECT 1 AS id, 11 AS a) AS s USING (id) "
+            "WHEN MATCHED THEN UPDATE",
+            [(1, 11), (2, 20)],
+        ),
+        ("TRUNCATE items", []),
+        ('UPDATE /* it\'s */ main . "Items" AS i SET a = 5', [(1, 5), (2, 5)]),
+    ],
+)
+def test_alter_after_other_statements_that_change_rows(
+    make_engine: EngineFactory, change: str, rows: list
+) -> None:
+    engine = make_engine("duckdb:///:memory:")
+    _run_on_items(
+        engine,
+        lambda op: op.execute(change),
+        lambda op: op.alter_column("items", "a", nullable=False),
+        lambda op: op.create_index("ix_items_a", "items", ["a"]),
+    )
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT * FROM items ORDER BY id")).all() == rows
+        columns = inspect(conn).get_columns("items")
+    assert [column["nullable"] for column in columns] == [False, False]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE orders SET note = (SELECT a FROM items WHERE id = item_id)",
+        "DELETE FROM orders USING items WHERE id = item_id AND a > 0",
+        "INSERT INTO items SELECT 3, 30; UPDATE orders SET note = 'UPDATE items'",
+    ],
+)
+def test_statements_that_only_read_a_table_do_not_copy_it(
+    make_engine: EngineFactory, db_path: Path, change: str
+) -> None:
+    engine = make_engine(db_path)
+    statements: list = []
+    event.listen(engine, "before_cursor_execute", lambda *a: statements.append(a[2]))
+    _run_on_items(
+        engine,
+        lambda op: op.execute(
+            "CREATE TABLE orders (item_id INTEGER REFERENCES items (id), note VARCHAR)"
+        ),
+        lambda op: op.execute("INSERT INTO orders VALUES (1, NULL)"),
+        lambda op: op.execute(change),
+        lambda op: op.create_index("ix_items_a", "items", ["a"]),
+        lambda op: op.add_column("items", Column("note", String)),
+    )
+    assert not [sql for sql in statements if "_alembic_tmp" in sql]
+    inspector = inspect(engine)
+    assert [i["name"] for i in inspector.get_indexes("items")] == ["ix_items_a"]
+    assert [c["name"] for c in inspector.get_columns("items")] == ["id", "a", "note"]
+
+
+@pytest.mark.skipif(
+    Version(duckdb.__version__) < Version("2.0.0.dev0"),
+    reason="DuckDB 1.x cannot add NOT NULL columns in place",
+)
+@pytest.mark.parametrize("rows", [0, 2])
+def test_computed_defaults_recreate_only_tables_with_rows(
+    make_engine: EngineFactory, rows: int
+) -> None:
+    with make_engine("duckdb:///:memory:").begin() as conn:
+        conn.execute(text(f"CREATE TABLE items AS SELECT 1 AS id FROM range({rows})"))
+        statements: list = []
+        event.listen(conn, "before_cursor_execute", lambda *a: statements.append(a[2]))
+        column = Column("made", DateTime, server_default=func.now(), nullable=False)
+        Operations(MigrationContext.configure(conn)).add_column("items", column)
+        assert any("_alembic_tmp" in s for s in statements) is (rows > 0)
+        assert len(conn.execute(text("SELECT made FROM items")).all()) == rows
 
 
 def _supports_time_ns() -> bool:
