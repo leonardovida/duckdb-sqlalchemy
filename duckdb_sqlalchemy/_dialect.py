@@ -390,7 +390,11 @@ class Dialect(ReflectionDialect):
         add_hint(exc, private_memory=private_memory)
 
     def do_begin(self, dbapi_connection: Any) -> None:
-        dbapi_connection.begin()
+        try:
+            dbapi_connection.begin()
+        except duckdb.Error as exc:
+            self._add_hint(exc, dbapi_connection)
+            raise
 
     def do_savepoint(self, connection: Any, name: str) -> None:
         # DuckDB has no SAVEPOINT, and since DuckDB 2.0 a failed statement
