@@ -8,7 +8,8 @@ no implementation class.
 """
 
 import re
-from typing import Any, Collection, Dict, List, Optional, Set, Tuple
+from contextlib import contextmanager
+from typing import Any, Collection, Dict, Iterator, List, Optional, Set, Tuple
 
 import alembic.util
 from alembic.autogenerate.compare import comparators as _comparators
@@ -25,13 +26,13 @@ from alembic.ddl.impl import ComparisonResult, DefaultImpl
 from alembic.util.sqla_compat import is_expression_index
 from packaging.version import Version
 from sqlalchemy import column as sql_column
-from sqlalchemy import inspect, schema, select, text
+from sqlalchemy import event, inspect, schema, select, text
 from sqlalchemy import table as sql_table
 from sqlalchemy import types as sqltypes
-from sqlalchemy.exc import CompileError, DBAPIError
+from sqlalchemy.exc import CompileError, DBAPIError, InvalidRequestError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.schema import CheckConstraint, DropTable, Identity
-from sqlalchemy.sql.elements import TextClause, quoted_name
+from sqlalchemy.sql.elements import ColumnClause, TextClause, quoted_name
 
 from ._ddl import (
     _check_identity_options,
@@ -65,6 +66,20 @@ _previous_impl = _alembic_impl._impls.get("duckdb")
 
 # DuckDB 1.x rejects ALTER TABLE ... ADD COLUMN with NOT NULL.
 _ADDS_NOT_NULL_COLUMNS = duckdb_version >= Version("2.0.0.dev0")
+
+# DuckDB 1.x cannot commit most ALTER TABLE statements on a table whose rows
+# the same transaction updated or deleted.
+_ALTERS_CHANGED_TABLES = duckdb_version >= Version("2.0.0.dev0")
+
+# DuckDB 1.3 cannot commit after replacing such a table either.
+_REPLACES_CHANGED_TABLES = duckdb_version >= Version("1.4.0.dev0")
+
+# Defaults that ADD COLUMN fills in without updating each row.
+_CONSTANT_DEFAULT_RE = re.compile(
+    r"'(?:[^']|'')*'|-?\d+(?:\.\d*)?(?:e[+-]?\d+)?|null"
+    + ("|true|false" if _ADDS_NOT_NULL_COLUMNS else ""),
+    re.IGNORECASE,
+)
 
 
 def _is_sequence_default(server_default: Any) -> bool:
@@ -159,6 +174,72 @@ class DuckDBImpl(DefaultImpl):
     __dialect__ = "duckdb"
     transactional_ddl = True
 
+    def __init__(self, *args: Any, **kw: Any) -> None:
+        super().__init__(*args, **kw)
+        # The names in every statement that changed rows in this transaction.
+        self._changed_names: Set[str] = set()
+        if (
+            self.connection is not None
+            and not self.as_sql
+            and _REPLACES_CHANGED_TABLES
+            and not self.context_opts.get("duckdb_recreating")
+        ):
+            try:
+                event.listen(
+                    self.connection, "before_cursor_execute", self._track_changes
+                )
+                event.listen(self.connection, "commit", self._forget_changes)
+                event.listen(self.connection, "rollback", self._forget_changes)
+            except InvalidRequestError:
+                # Early SQLAlchemy 2.0 releases and 1.4 reject listeners on the
+                # connections of an engine copied by execution_options().
+                pass
+
+    def _track_changes(self, connection: Any, _cursor: Any, sql: str, *_: Any) -> None:
+        if _CHANGES_ROWS_RE.search(sql):
+            names = _names_in_sql(sql)
+            if _CHANGES_ALL_COLUMNS_RE.search(sql):
+                names.add("*")
+            self._mark_changed(connection, names)
+
+    def _mark_changed(self, connection: Any, names: Collection[str]) -> None:
+        if connection.get_isolation_level() != "AUTOCOMMIT":
+            self._changed_names.update(names)
+
+    def _forget_changes(self, _connection: Any) -> None:
+        self._changed_names.clear()
+
+    def _rows_changed(self, table_name: str, columns: Collection[str] = ()) -> bool:
+        """Whether this transaction changed the table, or one of ``columns``."""
+        names = self._changed_names
+        return _fold(str(table_name)) in names and (
+            not columns
+            or "*" in names
+            or any(_fold(str(name)) in names for name in columns)
+        )
+
+    def _must_copy_changed(
+        self, table_name: str, schema: Optional[str], columns: Collection[str] = ()
+    ) -> bool:
+        """Whether to replace a table because this transaction changed its rows.
+
+        DuckDB cannot drop a table that a foreign key references, and dropping a
+        table also drops its triggers. ALTER TABLE may still work on those.
+        """
+        if not self._rows_changed(table_name, columns):
+            return False
+        dialect: Any = self.dialect
+        foreign_keys = dialect.get_multi_foreign_keys(self.connection, schema=schema)
+        if any(
+            _fold(key["referred_table"]) == _fold(str(table_name))
+            for _, keys in foreign_keys
+            for key in keys
+        ):
+            return False
+        return not _ALTERS_CHANGED_TABLES or not dialect.get_triggers(
+            self.connection, table_name, schema=schema
+        )
+
     def render_ddl_sql_expr(
         self, expr: Any, is_server_default: bool = False, **kw: Any
     ) -> str:
@@ -181,6 +262,11 @@ class DuckDBImpl(DefaultImpl):
     def rename_table(
         self, old_table_name: str, new_table_name: str, schema: Optional[str] = None
     ) -> None:
+        # A changed table stays changed, and a batch replaces it with a copy.
+        if self._rows_changed(old_table_name):
+            self._changed_names.add(_fold(str(new_table_name)))
+        else:
+            self._changed_names.discard(_fold(str(new_table_name)))
         # DuckDB leaves the old name behind in the tables that a renamed table
         # references. Every later DELETE or DROP on them then fails with
         # "Table with name ... does not exist", also after reopening the file.
@@ -340,9 +426,24 @@ class DuckDBImpl(DefaultImpl):
 
     # DuckDB rejects DROP COLUMN, RENAME COLUMN, type and nullability changes
     # on a table that has an index, even after DROP INDEX in the same
-    # transaction, and some of them on a column that has a constraint. Those
-    # operations recreate the table in batch mode instead, which rebuilds the
-    # remaining indexes afterwards.
+    # transaction, and some of them on a column that has a constraint. It also
+    # rejects an index or NOT NULL on a column after updating it in the same
+    # transaction. Those operations recreate the table in batch mode instead,
+    # which rebuilds the remaining indexes afterwards.
+
+    def create_index(self, index: Any, **kw: Any) -> None:
+        table_name = index.table.name
+        names: Set[str] = set()
+        for expression in index.expressions:
+            if isinstance(expression, ColumnClause):
+                names.add(_fold(expression.name))
+            else:
+                names |= _names_in_sql(str(expression)) - {_fold(table_name)}
+        schema = index.table.schema
+        if names and self._must_copy_changed(table_name, schema, names):
+            with self._recreate(table_name, schema):
+                pass
+        super().create_index(index, **kw)
 
     def drop_index(self, index: Any, **kw: Any) -> None:
         super().drop_index(index, **kw)
@@ -354,8 +455,15 @@ class DuckDBImpl(DefaultImpl):
         self, table_name: str, column: Any, schema: Optional[str] = None, **kw: Any
     ) -> None:
         indexes = self._indexes_blocking_alter(table_name, schema)
-        if indexes is None and not self._constraints_use_column(
-            table_name, column.name, schema, dropping=True
+        if (
+            indexes is None
+            and (
+                _ALTERS_CHANGED_TABLES
+                or not self._must_copy_changed(table_name, schema)
+            )
+            and not self._constraints_use_column(
+                table_name, column.name, schema, dropping=True
+            )
         ):
             return super().drop_column(table_name, column, schema=schema, **kw)
         name = self._existing_column(table_name, column.name, schema)
@@ -384,14 +492,24 @@ class DuckDBImpl(DefaultImpl):
             )
             column = column._copy()
             _use_sequence_default(column, default)
+        if self.as_sql:
+            return super().add_column(table_name, column, schema=schema, **kw)
+        # ADD COLUMN stores any other default with an update of the new column.
+        updates_rows = (
+            _REPLACES_CHANGED_TABLES
+            and not self._has_constant_default(column)
+            and self._has_rows(table_name, schema)
+        )
         # DuckDB 1.x rejects ADD COLUMN ... NOT NULL, and DuckDB 2.x rejects it
-        # on a table that has an index or with a nextval() default. Recreate the
+        # on a table that has an index or when it updates rows. Recreate the
         # table there instead.
         if (
+            not _ALTERS_CHANGED_TABLES and self._must_copy_changed(table_name, schema)
+        ) or (
             column.nullable is False
-            and not self.as_sql
             and (
                 not _ADDS_NOT_NULL_COLUMNS
+                or updates_rows
                 or _is_sequence_default(column.server_default)
                 or self._indexes_blocking_alter(table_name, schema) is not None
             )
@@ -409,6 +527,26 @@ class DuckDBImpl(DefaultImpl):
                 batch.add_column(added)
             return
         super().add_column(table_name, column, schema=schema, **kw)
+        if updates_rows:
+            self._mark_changed(
+                self.connection, {_fold(str(table_name)), _fold(str(column.name))}
+            )
+
+    def _has_constant_default(self, column: Any) -> bool:
+        if column.server_default is None:
+            return True
+        make_compiler: Any = self.dialect.ddl_compiler
+        default = make_compiler(self.dialect, None).get_column_default_string(column)
+        return _CONSTANT_DEFAULT_RE.fullmatch(str(default).strip()) is not None
+
+    def _has_rows(self, table_name: str, schema: Optional[str]) -> bool:
+        assert self.connection is not None
+        preparer: Any = self.dialect.identifier_preparer
+        name = preparer.quote(table_name)
+        if schema is not None:
+            name = f"{preparer.format_schema(schema)}.{name}"
+        result = self.connection.exec_driver_sql(f"SELECT 1 FROM {name} LIMIT 1")
+        return result.first() is not None
 
     def alter_column(self, table_name: str, column_name: str, **kw: Any) -> None:
         schema = kw.get("schema")
@@ -422,8 +560,13 @@ class DuckDBImpl(DefaultImpl):
         changes = {
             key for key in ("nullable", "type_", "name") if kw.get(key) is not None
         }
+        # SET NOT NULL checks the column, so DuckDB 2.x rejects it after updates.
+        changed = changes & {"nullable", "type_"} and self._must_copy_changed(
+            table_name, schema, () if not _ALTERS_CHANGED_TABLES else (column_name,)
+        )
         if not changes or (
-            self._indexes_blocking_alter(table_name, schema) is None
+            not changed
+            and self._indexes_blocking_alter(table_name, schema) is None
             and not (
                 changes & {"type_", "name"}
                 and self._constraints_use_column(
@@ -517,14 +660,20 @@ class DuckDBImpl(DefaultImpl):
             _sql_uses_column(check["sqltext"], column_name) for check in checks
         )
 
-    def _recreate(self, table_name: str, schema: Optional[str]) -> Any:
+    @contextmanager
+    def _recreate(self, table_name: str, schema: Optional[str]) -> Iterator[Any]:
         from alembic.migration import MigrationContext
         from alembic.operations import Operations
 
-        operations = Operations(MigrationContext.configure(self.connection))
-        return operations.batch_alter_table(
-            table_name, schema=schema, recreate="always"
+        context = MigrationContext.configure(
+            self.connection, opts={"duckdb_recreating": True}
         )
+        with Operations(context).batch_alter_table(
+            table_name, schema=schema, recreate="always"
+        ) as batch:
+            yield batch
+        # The new table holds a copy without changed rows.
+        self._changed_names.discard(_fold(str(table_name)))
 
     def drop_table(self, table: Any, **kw: Any) -> None:
         batch_tables = getattr(self, "_batch_tables", {})
@@ -995,6 +1144,25 @@ def _normalize_index_sql(value: str) -> str:
         else re.sub(r"\s+", "", part.lower())
         for part in parts
     )
+
+
+# Statements that change existing rows, including INSERT ... ON CONFLICT DO UPDATE.
+_CHANGES_ROWS_RE = re.compile(
+    r"\b(?:update|delete|truncate|merge|insert\s+or\s+replace)\b", re.IGNORECASE
+)
+# The ones that can change columns without naming them.
+_CHANGES_ALL_COLUMNS_RE = re.compile(
+    r"\b(?:merge|insert\s+or\s+replace)\b", re.IGNORECASE
+)
+
+
+def _names_in_sql(sql: str) -> Set[str]:
+    """Every quoted or bare word outside string literals."""
+    return {
+        _fold(quoted.replace('""', '"') if quoted else bare)
+        for quoted, bare in _SQL_TOKEN_RE.findall(sql)
+        if quoted or bare
+    }
 
 
 def _cast_type_spans(sql: str) -> List[Tuple[int, int]]:

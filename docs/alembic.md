@@ -114,10 +114,29 @@ DuckDB:
   PostgreSQL.
 - `op.add_column()` with `nullable=False` recreates the table on DuckDB 1.x,
   which rejects `ADD COLUMN ... NOT NULL`, and on DuckDB 2.x when the table
-  has an index. Offline (`--sql`) scripts keep the plain `ALTER TABLE`
+  has an index, or has rows and the column has a computed default such as
+  `server_default=sa.func.now()`. Offline (`--sql`) scripts keep the plain `ALTER TABLE`
   statement.
 - Batch recreation leaves generated (`Computed`) columns out of the copy of
   the rows. DuckDB computes them in the new table.
+
+### Changing rows and columns in one migration
+
+DuckDB rejects some changes to a table after an `UPDATE` or `DELETE` in the same
+transaction, such as `NOT NULL` or an index on a column that you just filled:
+
+```python
+def upgrade() -> None:
+    op.add_column("items", sa.Column("price", sa.Integer()))
+    op.execute("UPDATE items SET price = cost * 2")
+    op.alter_column("items", "price", nullable=False)
+```
+
+`op.add_column()`, `op.alter_column()`, `op.drop_column()` and
+`op.create_index()` recreate the table when an earlier statement of the migration
+changed it, including statements you run on `op.get_bind()`. DuckDB 1.3 cannot
+commit such a migration. Commit the update first by running it in
+`with op.get_context().autocommit_block():`.
 
 ### Tables with triggers
 
