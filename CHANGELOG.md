@@ -30,6 +30,7 @@ preserved from the upstream project for historical context.
 - Offline Alembic scripts work when `duckdb_sqlalchemy` is imported before Alembic. They failed with `KeyError: 'duckdb'`. [#292](https://github.com/leonardovida/duckdb-sqlalchemy/pull/292)
 - The error for a second connection to an in-memory database in the same thread, `cannot start a transaction within a transaction`, carries a hint that explains it and names the ways around it. The [troubleshooting guide](docs/troubleshooting.md) has a section on it. [#293](https://github.com/leonardovida/duckdb-sqlalchemy/pull/293)
 - Reflection now accepts the name of an attached database as `schema`, as DuckDB does. `schema="my_db"` means the `main` schema of `my_db`. Before, `CREATE TABLE my_db.t` worked but every lookup reported the table as missing, so `to_sql(..., schema="my_db", if_exists="append")` failed on the second run and `drop_all()` skipped the tables. [#294](https://github.com/leonardovida/duckdb-sqlalchemy/pull/294)
+- Alembic's `op.add_column()`, `op.alter_column()` and `op.drop_column()` now work in schemas whose name needs quotes, such as `schema='"my-db".main'`. They quoted the name twice and failed with `schema ... does not exist`. [#295](https://github.com/leonardovida/duckdb-sqlalchemy/pull/295)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 
