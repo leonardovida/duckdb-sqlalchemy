@@ -319,7 +319,8 @@ def test_alter_operations_on_columns_with_constraints(
                 "CREATE TABLE items (id INTEGER PRIMARY KEY, x DATE, sku INTEGER UNIQUE, "
                 "parent_id INTEGER REFERENCES parents (id), qty INTEGER, "
                 "a INTEGER, b INTEGER, note VARCHAR, UNIQUE (a, b), "
-                "CHECK (qty > 0), CHECK (note <> 'a'), CHECK (a < b))"
+                "CHECK (qty > 0), CHECK (note <> 'a'), CHECK (a < b), "
+                "CHECK (struct_extract(struct_pack(x := b), 'x') > 0))"
             )
         )
         if index:
@@ -342,7 +343,7 @@ def test_alter_operations_on_columns_with_constraints(
     assert sorted(u["column_names"] for u in unique) == [["a", "b"], ["sku"]]
     keys = inspector.get_foreign_keys("items")
     assert [key["constrained_columns"] for key in keys] == [["owner_id"]]
-    assert len(inspector.get_check_constraints("items")) == 3
+    assert len(inspector.get_check_constraints("items")) == 4
 
     # DuckDB does not drop x either, because columns with keys come after it.
     # A dropped column takes the constraints that use it with it.
@@ -353,8 +354,10 @@ def test_alter_operations_on_columns_with_constraints(
     assert [c["name"] for c in inspector.get_columns("items")] == ["id", "b", "note"]
     assert inspector.get_unique_constraints("items") == []
     assert inspector.get_foreign_keys("items") == []
-    checks = inspector.get_check_constraints("items")
-    assert ["note" in check["sqltext"] for check in checks] == [True]
+    checks = sorted(c["sqltext"] for c in inspector.get_check_constraints("items"))
+    assert len(checks) == 2
+    assert "note" in checks[0]
+    assert "x := b" in checks[1]
     assert len(inspector.get_indexes("items")) == index
     with engine.begin() as conn:
         assert conn.execute(text("SELECT * FROM items")).all() == [(1, 3, "n")]

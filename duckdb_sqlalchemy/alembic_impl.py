@@ -1027,6 +1027,7 @@ def _rename_columns_in_sql(sql: str, renames: Dict[str, str]) -> str:
             name is None
             or _fold(name) not in renames
             or sql[:start].rstrip().endswith(".")  # a STRUCT field
+            or sql[end:].lstrip().startswith(":=")  # struct_pack(field := value)
             or any(first <= start < last for first, last in types)
             or (bare is not None and is_syntax(bare, start, end))
         ):
