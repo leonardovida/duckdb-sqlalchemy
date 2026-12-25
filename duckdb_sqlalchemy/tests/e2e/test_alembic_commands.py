@@ -32,6 +32,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.elements import quoted_name
 
 from ...datatypes import (
@@ -364,6 +365,24 @@ def test_alter_operations_on_columns_with_constraints(
     with engine.begin() as conn:
         assert conn.execute(text("SELECT * FROM items")).all() == [(1, 3, "n")]
         conn.execute(text("DELETE FROM parents"))
+
+
+@pytest.mark.parametrize("isolation_level", ["READ COMMITTED", "AUTOCOMMIT"])
+def test_failed_batch_reports_the_reason_and_keeps_the_table(
+    make_engine: EngineFactory, db_path: Path, isolation_level: str
+) -> None:
+    engine = make_engine(db_path).execution_options(isolation_level=isolation_level)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE items (id INTEGER, sku VARCHAR)"))
+        conn.execute(text("INSERT INTO items VALUES (1, 'a'), (2, 'a')"))
+    with pytest.raises(IntegrityError, match="(?i)duplicate key"):
+        with engine.begin() as conn:
+            op = Operations(MigrationContext.configure(conn))
+            with op.batch_alter_table("items", recreate="always") as batch:
+                batch.create_unique_constraint("uq_items_sku", ["sku"])
+    assert inspect(engine).get_table_names() == ["items"]
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM items")).scalar() == 2
 
 
 def _supports_time_ns() -> bool:

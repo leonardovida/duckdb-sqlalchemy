@@ -28,7 +28,7 @@ from sqlalchemy import column as sql_column
 from sqlalchemy import inspect, schema, select, text
 from sqlalchemy import table as sql_table
 from sqlalchemy import types as sqltypes
-from sqlalchemy.exc import CompileError
+from sqlalchemy.exc import CompileError, DBAPIError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.schema import CheckConstraint, DropTable, Identity
 from sqlalchemy.sql.elements import TextClause, quoted_name
@@ -527,6 +527,18 @@ class DuckDBImpl(DefaultImpl):
         )
 
     def drop_table(self, table: Any, **kw: Any) -> None:
+        batch_tables = getattr(self, "_batch_tables", {})
+        key = (table.schema, str(table.name))
+        if batch_tables.get(key) is table:
+            # Alembic drops the new table when it cannot fill it or replace the
+            # old one, then raises the reason again. That error has usually
+            # aborted the transaction, and a failed DROP would hide it.
+            del batch_tables[key]
+            try:
+                super().drop_table(table, **kw)
+            except DBAPIError:
+                pass
+            return
         preserved = getattr(self, "_preserved_batch_sequences", set())
         if table not in preserved:
             return super().drop_table(table, **kw)
