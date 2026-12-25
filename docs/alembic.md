@@ -106,6 +106,12 @@ DuckDB:
   upgrades and downgrades run unchanged. Dropping a column also drops the
   indexes on it, including expression indexes that use it, as in PostgreSQL.
   Offline (`--sql`) scripts keep the plain `ALTER TABLE` statements.
+- DuckDB also rejects type changes and `DROP COLUMN` for a column with a primary
+  key, UNIQUE, FOREIGN KEY or CHECK constraint, `DROP COLUMN` for a column that
+  comes before one with a key, and renames of a foreign key column. These
+  operations recreate the table too. A type change or rename keeps
+  the constraints. Dropping a column drops every constraint that uses it, as in
+  PostgreSQL.
 - `op.add_column()` with `nullable=False` recreates the table on DuckDB 1.x,
   which rejects `ADD COLUMN ... NOT NULL`, and on DuckDB 2.x when the table
   has an index. Offline (`--sql`) scripts keep the plain `ALTER TABLE`
@@ -125,10 +131,11 @@ Offline scripts and DuckDB 1.x clients cannot check the trigger catalog.
 
 ## Adding constraints to existing tables
 
-DuckDB cannot add or drop UNIQUE, FOREIGN KEY, or CHECK constraints on an
-existing table, so `op.create_unique_constraint()`,
-`op.create_foreign_key()`, and `op.create_check_constraint()` fail with "No
-support for that ALTER TABLE option yet". Primary keys, adding and dropping
+DuckDB cannot add FOREIGN KEY or CHECK constraints to an existing table, or drop
+any constraint by name, so `op.create_foreign_key()`,
+`op.create_check_constraint()` and `op.drop_constraint()` fail with "Not
+implemented Error". `op.create_unique_constraint()` works on DuckDB 2.0 and
+newer and fails the same way on DuckDB 1.x. Primary keys, adding and dropping
 columns, column type, nullability, and server default changes, column and table
 renames, indexes, and table and column comments work with the regular
 operations.
@@ -147,7 +154,8 @@ def upgrade() -> None:
 ```
 
 DuckDB will not drop a table that another table's foreign key references, so
-batch mode fails for such a table. Declare its constraints when you create it.
+batch mode and the operations that recreate a table fail for such a table.
+Declare its constraints when you create it.
 
 Batch recreation preserves an existing implicit primary-key sequence and its
 position, both with reflection and with `copy_from=your_table`. Copying explicit
