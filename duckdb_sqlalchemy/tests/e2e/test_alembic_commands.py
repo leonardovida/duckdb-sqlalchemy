@@ -394,6 +394,39 @@ def test_include_schemas_compares_the_current_schema_once(
     assert "app.main" in inspect(engine).get_schema_names()
 
 
+@pytest.mark.parametrize("schema", ["analytics", "app.analytics", "warehouse"])
+@pytest.mark.parametrize("named", [False, True])
+def test_include_schemas_uses_the_schema_names_of_the_models(
+    schema: str, named: bool, make_engine: EngineFactory, db_path: Path
+) -> None:
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ATTACH ':memory:' AS warehouse")
+        conn.exec_driver_sql("CREATE SCHEMA analytics")
+    metadata = MetaData(schema=schema)
+    Table("events", metadata, Column("id", Integer, primary_key=True))
+    metadata.create_all(engine)
+    with engine.begin() as conn:
+        # Alembic's own table is no change either.
+        opts = {"version_table_schema": schema}
+        MigrationContext.configure(conn, opts=opts)._ensure_version_table()
+    if named:
+        # The filter that Alembic's documentation recommends.
+        opts["include_name"] = lambda name, type_, _parents: (
+            type_ != "schema" or name in (None, schema)
+        )
+
+    assert _autogenerate_diffs(engine, metadata, include_schemas=True, **opts) == []
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql(f"ALTER TABLE {schema}.events ADD COLUMN extra INTEGER")
+    ((change, *location, column),) = _autogenerate_diffs(
+        engine, metadata, include_schemas=True, **opts
+    )
+    assert (change, location) == ("remove_column", [schema, "events"])
+    assert column.name == "extra"
+
+
 @pytest.mark.parametrize(
     "schema",
     [
