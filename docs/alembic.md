@@ -88,9 +88,10 @@ DuckDB:
 - With `include_schemas=True`, the current schema is compared once.
   `get_schema_names()` reports it as `database.schema` (`app.main`), which
   Alembic compared a second time and found without any model tables. The
-  `system` and `temp` catalogs are skipped. Other schemas keep their
-  `database.schema` names, so model tables in them need the same qualified
-  `schema`.
+  `system` and `temp` catalogs are skipped. Other schemas are compared under
+  the name your models use, `analytics` or `app.analytics`. Schemas without
+  model tables keep their `database.schema` names. An `include_name` filter
+  receives both forms.
 - A named unique constraint (`UniqueConstraint("sku", name="uq_items_sku")`)
   matches the constraint DuckDB created for the same columns. DuckDB replaces
   constraint names with its own (`items_sku_key`), so the generic comparison

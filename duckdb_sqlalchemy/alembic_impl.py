@@ -989,8 +989,8 @@ def _index_uses_column(index: Dict[str, Any], column_name: str) -> bool:
     return False
 
 
-def _discard_duplicate_schemas(autogen_context: Any, schemas: Set[Any]) -> None:
-    """Remove the schemas that ``include_schemas=True`` would compare twice.
+def _prepare_compared_schemas(autogen_context: Any, schemas: Set[Any]) -> None:
+    """Adapt the schemas of ``include_schemas=True`` to DuckDB's names.
 
     ``get_schema_names()`` names schemas ``database.schema``. Alembic replaces
     only the bare default schema name with ``None``, so it compared the current
@@ -1016,6 +1016,52 @@ def _discard_duplicate_schemas(autogen_context: Any, schemas: Set[Any]) -> None:
             (database_name.lower(), schema_name.lower()) == current
         ):
             schemas.discard(name)
+    if autogen_context.opts.get("include_schemas"):
+        _use_model_schema_names(autogen_context, schemas, current)
+
+
+def _use_model_schema_names(
+    autogen_context: Any, schemas: Set[Any], current: Tuple[str, str]
+) -> None:
+    """Compare ``app.analytics`` as ``analytics`` if the models call it that.
+
+    Alembic matches tables by schema name. Under different names it proposed
+    creating every table of the schema again and dropping the existing ones.
+    """
+    connection = autogen_context.connection
+    dialect = connection.dialect
+    model_names = {table.schema for table in autogen_context.sorted_tables}
+    model_names.add(autogen_context.migration_context.version_table_schema)
+    names: Dict[Tuple[str, str], List[str]] = {}
+    for name in model_names - {None}:
+        try:
+            where, params = dialect._build_query_where(schema_name=name)
+        except ValueError:
+            continue
+        found = connection.execute(
+            text(
+                "SELECT database_name, schema_name FROM duckdb_schemas() "
+                f"WHERE true {where}"
+            ),
+            params,
+        ).first()
+        if found is not None:
+            names.setdefault(tuple(found), []).append(name)
+    for (database_name, schema_name), spellings in names.items():
+        # Models that mix names for one schema keep the qualified one.
+        if (
+            len(spellings) > 1
+            or (database_name.lower(), schema_name.lower()) == current
+        ):
+            continue
+        quote = dialect.identifier_preparer.quote
+        qualified = f"{quote(database_name)}.{quote(schema_name)}"
+        # include_name filters have seen only the qualified name so far.
+        if qualified in schemas or autogen_context.run_name_filters(
+            spellings[0], "schema", {}
+        ):
+            schemas.discard(qualified)
+            schemas.add(spellings[0])
 
 
 if hasattr(alembic.util, "DispatchPriority"):
@@ -1052,7 +1098,7 @@ if hasattr(alembic.util, "DispatchPriority"):
     def _compare_duckdb_schemas(
         autogen_context: Any, upgrade_ops: Any, schemas: Set[Any]
     ) -> Any:
-        _discard_duplicate_schemas(autogen_context, schemas)
+        _prepare_compared_schemas(autogen_context, schemas)
         return alembic.util.PriorityDispatchResult.CONTINUE
 
 else:  # pragma: no cover - depends on the Alembic version
@@ -1061,7 +1107,7 @@ else:  # pragma: no cover - depends on the Alembic version
     def _compare_duckdb_schemas(
         autogen_context: Any, upgrade_ops: Any, schemas: Set[Any]
     ) -> Any:
-        _discard_duplicate_schemas(autogen_context, schemas)
+        _prepare_compared_schemas(autogen_context, schemas)
         _comparators.dispatch("schema")(autogen_context, upgrade_ops, schemas)
 
 
