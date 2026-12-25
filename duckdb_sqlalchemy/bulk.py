@@ -400,9 +400,11 @@ def _temporal_text(value: Union[datetime.datetime, datetime.time]) -> str:
     offset = value.utcoffset()
     if offset is None:
         return text
-    minutes = abs(offset) // datetime.timedelta(minutes=1)
+    minutes, seconds = divmod(abs(offset) // datetime.timedelta(seconds=1), 60)
     text += f"{'-' if offset < datetime.timedelta(0) else '+'}{minutes // 60:02}"
-    return f"{text}:{minutes % 60:02}" if minutes % 60 else text
+    if minutes % 60 or seconds:
+        text += f":{minutes % 60:02}"
+    return f"{text}:{seconds:02}" if seconds else text
 
 
 def _datetime64_text(value: Any) -> Optional[str]:

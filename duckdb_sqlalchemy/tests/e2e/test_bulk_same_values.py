@@ -188,6 +188,9 @@ def test_copy_from_rows_spells_text_like_insert(make_engine: EngineFactory) -> N
         dt.datetime(2024, 7, 1, 12, 0, 0, 500),
         dt.time(1, 2, 3, 500000),
         dt.time(1, 2, tzinfo=dt.timezone(dt.timedelta(hours=-3, minutes=-30))),
+        dt.time(
+            1, 2, tzinfo=dt.timezone(dt.timedelta(hours=5, minutes=30, seconds=45))
+        ),
         Decimal("1E+3"),
         Decimal("1E-10"),
         np.bool_(True),
