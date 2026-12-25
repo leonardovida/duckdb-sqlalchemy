@@ -662,6 +662,51 @@ def test_index_and_constraint_operations_follow_the_schema_translate_map(
     assert {index["name"] for index in indexes} == {"ix_items_a", "ix_items_b"}
 
 
+@pytest.mark.parametrize("schema", [None, "logical"])
+def test_batch_with_a_foreign_key_follows_the_schema_translate_map(
+    make_engine: EngineFactory, db_path: Path, schema: Optional[str]
+) -> None:
+    metadata = MetaData()
+    Table("parents", metadata, Column("id", Integer, primary_key=True), schema=schema)
+    prefix = f"{schema}." if schema else ""
+    items = Table(
+        "items",
+        metadata,
+        Column("a", Integer),
+        Column("b", Integer, ForeignKey(f"{prefix}parents.id")),
+        schema=schema,
+    )
+    engine = make_engine(db_path)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE SCHEMA tenant"))
+        conn.execute(text("CREATE TABLE tenant.parents (id INTEGER PRIMARY KEY)"))
+        conn.execute(text("INSERT INTO tenant.parents VALUES (7)"))
+        conn.execute(
+            text(
+                "CREATE TABLE tenant.items "
+                "(a INTEGER, b INTEGER REFERENCES tenant.parents (id))"
+            )
+        )
+        conn.execute(text("INSERT INTO tenant.items VALUES (1, 7)"))
+    # The second entry fails the test when a name is translated twice.
+    with engine.connect().execution_options(
+        schema_translate_map={schema: "tenant", "tenant": "other"}
+    ) as conn:
+        op = Operations(MigrationContext.configure(conn))
+        with op.batch_alter_table(
+            "items", schema=schema, copy_from=items, recreate="always"
+        ) as batch:
+            batch.alter_column("a", type_=String)
+        conn.commit()
+    inspector = inspect(engine)
+    assert inspector.get_table_names() == []
+    assert set(inspector.get_table_names(schema="tenant")) == {"items", "parents"}
+    keys = inspector.get_foreign_keys("items", schema="tenant")
+    assert [key["constrained_columns"] for key in keys] == [["b"]]
+    with engine.connect() as conn:
+        assert conn.execute(text("FROM tenant.items")).all() == [("1", 7)]
+
+
 def _supports_time_ns() -> bool:
     try:
         duckdb.sql("SELECT CAST(NULL AS TIME_NS)")

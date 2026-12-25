@@ -314,6 +314,7 @@ class DuckDBImpl(DefaultImpl):
         old_table_name = table.name
         # Alembic keeps a renamed column under its old key, so pass the columns.
         columns = [column for column in table.columns if column.computed is None]
+        # SQLAlchemy does not apply schema_translate_map to a table() construct.
         source = sql_table(
             old_table_name,
             *(sql_column(column.name) for column in columns),
