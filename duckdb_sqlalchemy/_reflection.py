@@ -4,6 +4,7 @@ import re
 import string
 from collections import defaultdict
 from inspect import signature
+from itertools import count
 from types import SimpleNamespace
 from typing import (
     TYPE_CHECKING,
@@ -179,6 +180,24 @@ def _search_path_relation(
     if len(parts) == 2:
         return parts[0], parts[1]
     return current_database, parts[0]
+
+
+def _number_repeated_names(constraints: List[Dict[str, Any]]) -> None:
+    """Tell a table's constraints with the same name apart, as PostgreSQL does.
+
+    DuckDB names every CHECK on column ``n`` of table ``t`` ``t_n_check``.
+    Alembic keeps constraints by name when it recreates a table, so all but one
+    of them would be lost.
+    """
+    names = {row["constraint_name"] for row in constraints}
+    seen = set()
+    for row in constraints:
+        name = row["constraint_name"]
+        if name in seen:
+            number = next(n for n in count(1) if f"{name}{n}" not in names)
+            name = row["constraint_name"] = f"{name}{number}"
+            names.add(name)
+        seen.add(name)
 
 
 def _strip_enclosing_parentheses(expression: str) -> str:
@@ -889,12 +908,16 @@ class ReflectionDialect(PGDialect_psycopg2):
                 ),
             )
             by_type = defaultdict(lambda: defaultdict(list))
+            by_table: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
             for row in self._rows_for_reflected_relations(
                 connection.execute(stmt, params).mappings(), tables
             ):
                 reflected = dict(row)
                 kind = reflected.pop("constraint_type")
                 by_type[kind][reflected["table_name"]].append(reflected)
+                by_table[reflected["table_name"]].append(reflected)
+            for constraints in by_table.values():
+                _number_repeated_names(constraints)
             if info_cache is not None:
                 info_cache[cache_key] = by_type
         return dict(by_type.get(constraint_type, {}))

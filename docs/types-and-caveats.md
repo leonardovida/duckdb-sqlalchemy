@@ -200,8 +200,9 @@ than individual inserts.
 
 DuckDB names every constraint itself (`child_parent_id_id_fkey`,
 `parent_code_key`, `parent_n_check`) and ignores names given in DDL, so
-reflected constraint names can differ from the names in your models. Foreign
-keys cannot cross schemas in DuckDB, so a reflected foreign key always refers
+reflected constraint names can differ from the names in your models. DuckDB
+gives all CHECK constraints on one column the same name, so the dialect numbers
+the repeated ones (`parent_n_check1`). Foreign keys cannot cross schemas in DuckDB, so a reflected foreign key always refers
 to a table in the same schema.
 
 ### Nested types

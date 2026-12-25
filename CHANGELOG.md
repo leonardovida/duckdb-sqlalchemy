@@ -33,6 +33,7 @@ preserved from the upstream project for historical context.
 - Alembic's `op.add_column()`, `op.alter_column()` and `op.drop_column()` now work in schemas whose name needs quotes, such as `schema='"my-db".main'`. They quoted the name twice and failed with `schema ... does not exist`. [#295](https://github.com/leonardovida/duckdb-sqlalchemy/pull/295)
 - Alembic autogenerate with `include_schemas=True` no longer proposes dropping and creating the tables of models with `schema="analytics"`. It matched them only when the models said `schema="app.analytics"`. [#296](https://github.com/leonardovida/duckdb-sqlalchemy/pull/296)
 - Lists and mappings can be written into the SQL with `literal_binds`. Creating a view or table from `read_csv([...])` or from a reader with `types={...}` or `nullstr=[...]` no longer fails with `No literal value renderer is available`. [#297](https://github.com/leonardovida/duckdb-sqlalchemy/pull/297)
+- Recreating a table in an Alembic migration keeps every constraint. DuckDB gives constraints on the same column the same name, such as `items_a_check` for both `CHECK (a > 0)` and `CHECK (a < 100)`, and all but one of them were silently lost. This also affected UNIQUE and foreign key constraints. [#298](https://github.com/leonardovida/duckdb-sqlalchemy/pull/298)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 
