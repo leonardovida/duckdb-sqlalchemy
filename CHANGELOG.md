@@ -39,6 +39,7 @@ preserved from the upstream project for historical context.
 - Decimals with a positive exponent, such as `Decimal("1E+3")` or `Decimal("100").normalize()`, keep their value on DuckDB 1.x in `exec_driver_sql()` parameters and inside untyped lists and mappings. DuckDB 1.x read them as 1.000. Typed columns were already right. [#301](https://github.com/leonardovida/duckdb-sqlalchemy/pull/301)
 - `copy_from_rows()` stores times, datetimes, decimals and NumPy values in text columns as an INSERT does. It wrote `True` for `np.bool_`, `2024-07-01T12:00:00` for `np.datetime64`, `1E+3` for `Decimal("1E+3")` and the text `NaT` for a missing NumPy datetime, which now loads as NULL. [#302](https://github.com/leonardovida/duckdb-sqlalchemy/pull/302)
 - Programs that import Alembic only after they connect, such as Optuna, work without extra imports. `optuna.create_study(storage="duckdb:///study.db")` failed with `KeyError: 'duckdb'`. [#303](https://github.com/leonardovida/duckdb-sqlalchemy/pull/303)
+- `func.unnest(...).column_valued()`, and the same with `generate_series` and `range`, returns plain values on DuckDB 1.x as it does on 2.0. Each value was a dictionary such as `{'unnest': 5}`, and comparing or summing the column failed. [#304](https://github.com/leonardovida/duckdb-sqlalchemy/pull/304)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 

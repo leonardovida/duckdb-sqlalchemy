@@ -8,6 +8,7 @@ from typing import Any, Callable
 
 import pytest
 from sqlalchemy import (
+    ARRAY,
     Column,
     Date,
     Integer,
@@ -20,6 +21,7 @@ from sqlalchemy import (
     func,
     select,
     text,
+    true,
 )
 
 from ... import (
@@ -435,6 +437,31 @@ def test_read_parquet_accepts_a_generator_of_paths(
             (tmp_path / f"p{n}.parquet" for n in (1, 2)), columns=["a"]
         )
         assert sorted(conn.execute(select(files.c.a)).scalars()) == [1, 2]
+
+
+def test_column_valued_functions_return_plain_values(
+    make_engine: EngineFactory,
+) -> None:
+    table = Table("t", MetaData(), Column("i", Integer), Column("l", ARRAY(Integer)))
+    item = func.unnest(table.c.l).column_valued("the item")
+    number = func.generate_series(1, 3).column_valued()
+    numbers = select(func.range(2).column_valued("n")).cte()
+    with make_engine("duckdb://").connect() as conn:
+        table.create(conn)
+        conn.execute(table.insert(), [{"i": 1, "l": [5, 6]}, {"i": 2, "l": [7]}])
+        query = select(table.c.i, item).where(item > 5).order_by(item)
+        assert conn.execute(query).all() == [(1, 6), (2, 7)]
+        assert conn.execute(select(func.sum(number))).scalar() == 6
+        assert sorted(conn.execute(select(numbers.c.n)).scalars()) == [0, 1]
+        # Without column_valued(), the function's own column name still works.
+        series = func.generate_series(1, 2).alias("s")
+        query = select(text("s.generate_series")).select_from(series)
+        assert sorted(conn.execute(query).scalars()) == [1, 2]
+        # So it does next to a column_valued() function with the same alias.
+        plain = select(func.range(1).column_valued("s")).subquery()
+        series = func.generate_series(1, 2).table_valued("generate_series", name="s")
+        both = plain.join(select(series.c[0]).subquery(), true())
+        assert sorted(conn.execute(select(both)).all()) == [(0, 1), (0, 2)]
 
 
 def test_preload_extensions_accepts_a_single_name(make_engine: EngineFactory) -> None:
