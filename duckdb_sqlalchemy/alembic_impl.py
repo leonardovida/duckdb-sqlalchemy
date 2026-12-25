@@ -750,11 +750,11 @@ class DuckDBImpl(DefaultImpl):
         assert self.connection is not None
         # The batch takes its names from the catalog, so it must not translate
         # them. Alembic does not translate the names in ALTER TABLE either.
-        translate_map = self.connection.get_execution_options().get(
-            "schema_translate_map"
-        )
-        # SQLAlchemy 1.4 returns a copy of the connection.
-        connection = self.connection.execution_options(schema_translate_map=None)
+        connection = self.connection
+        translate_map = connection.get_execution_options().get("schema_translate_map")
+        if translate_map:
+            # SQLAlchemy 1.4 returns a copy of the connection.
+            connection = connection.execution_options(schema_translate_map={})
         context = MigrationContext.configure(
             connection, opts={"duckdb_recreating": True}
         )
@@ -764,7 +764,8 @@ class DuckDBImpl(DefaultImpl):
             ) as batch:
                 yield batch
         finally:
-            self.connection.execution_options(schema_translate_map=translate_map)
+            if translate_map:
+                self.connection.execution_options(schema_translate_map=translate_map)
         # The new table holds a copy without changed rows.
         self._changed_tables.pop(_fold(str(table_name)), None)
 
