@@ -1124,9 +1124,9 @@ _CAST_RE = re.compile(r"CAST\((.*) AS ([\w\s(),\"]+)\)", re.IGNORECASE | re.DOTA
 # DuckDB stores x::VARCHAR as CAST(x AS VARCHAR)
 _SHORT_CAST_RE = re.compile(r"(.*?)\s*::\s*([\w\s(),\"]+)", re.DOTALL)
 _STRING_RE = re.compile(r"('(?:[^']|'')*')")
-# DuckDB 1.x qualifies some functions, as in main.list_value(1, 2). Strings
-# match first, so their text stays.
-_MAIN_FUNCTION_RE = re.compile(r"""('(?:[^']|'')*')|\bmain\.(?=[\w"])""")
+# DuckDB 1.x qualifies some functions, as in main.list_value(1, 2). Strings and
+# quoted names match first, so their text stays.
+_MAIN_FUNCTION_RE = re.compile(r"""('(?:[^']|'')*'|"(?:[^"]|"")*")|\bmain\.(?=[\w"])""")
 _BOOLEAN_DEFAULTS = {"t": "true", "true": "true", "f": "false", "false": "false"}
 
 
