@@ -76,8 +76,7 @@ def test_named_and_inline_enums_create_round_trip_and_drop(
 def test_engine_from_paths_keeps_percent_signs_in_extension_settings(
     tmp_path: Path,
 ) -> None:
-    """Extension settings are applied with SET, rendered by the engine's dialect.
-    A bare Dialect() used the pyformat paramstyle and doubled '%'."""
+    """Extension settings are applied with SET, which the dialect renders."""
     duckdb.connect().execute("INSTALL httpfs")
     endpoint = "proxy.example/a%2Fb"
     engine = create_engine_from_paths(

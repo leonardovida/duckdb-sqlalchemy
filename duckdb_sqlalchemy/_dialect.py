@@ -169,6 +169,9 @@ class Dialect(ReflectionDialect):
 
     name = "duckdb"
     driver = "duckdb_sqlalchemy"
+    # Used without a DBAPI, as in offline migrations. psycopg2's style doubles
+    # every % in the SQL.
+    default_paramstyle = DBAPI.paramstyle
     if TYPE_CHECKING or SQLALCHEMY_2:
         type_compiler_cls = DuckDBTypeCompiler
     else:
@@ -234,6 +237,8 @@ class Dialect(ReflectionDialect):
     def __init__(
         self, exact_decimal_division: bool = False, *args: Any, **kwargs: Any
     ) -> None:
+        # Offline migrations never call initialize().
+        _register_alembic_support()
         kwargs["use_native_hstore"] = False
         super().__init__(*args, **kwargs)
         if not SQLALCHEMY_2:

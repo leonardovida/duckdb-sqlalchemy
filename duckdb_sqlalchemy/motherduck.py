@@ -762,8 +762,6 @@ def create_engine_from_paths(
 
     def creator() -> Any:
         params = _copy_connect_params(next(params_cycle))
-        # The engine's dialect has the DBAPI's numeric_dollar paramstyle. A
-        # bare Dialect() renders SET values for pyformat and doubles '%'.
         return engine.dialect.connect(**params)
 
     _default_to_queue_pool(engine_kwargs)
