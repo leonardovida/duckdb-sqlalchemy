@@ -316,17 +316,19 @@ def test_alter_operations_on_columns_with_constraints(
         conn.execute(text("CREATE TABLE parents (id INTEGER PRIMARY KEY)"))
         conn.execute(
             text(
-                "CREATE TABLE items (id INTEGER PRIMARY KEY, x DATE, sku INTEGER UNIQUE, "
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, x DATE, nocase DATE, sku INTEGER UNIQUE, "
                 "parent_id INTEGER REFERENCES parents (id), qty INTEGER, "
                 "a INTEGER, b INTEGER, note VARCHAR, UNIQUE (a, b), "
-                "CHECK (qty > 0), CHECK (note <> 'a'), CHECK (a < b), "
+                "CHECK (qty > 0), CHECK (note COLLATE nocase <> 'a'), CHECK (a < b), "
                 "CHECK (struct_extract(struct_pack(x := b), 'x') > 0))"
             )
         )
         if index:
             conn.execute(text("CREATE INDEX ix_items_b ON items (b)"))
         conn.execute(text("INSERT INTO parents VALUES (7)"))
-        conn.execute(text("INSERT INTO items VALUES (1, NULL, 10, 7, 5, 2, 3, 'n')"))
+        conn.execute(
+            text("INSERT INTO items VALUES (1, NULL, NULL, 10, 7, 5, 2, 3, 'n')")
+        )
     # A type change keeps the constraints.
     for name in ("id", "sku", "qty", "a"):
         with engine.begin() as conn:
@@ -347,7 +349,7 @@ def test_alter_operations_on_columns_with_constraints(
 
     # DuckDB does not drop x either, because columns with keys come after it.
     # A dropped column takes the constraints that use it with it.
-    for name in ("x", "sku", "owner_id", "qty", "a"):
+    for name in ("x", "nocase", "sku", "owner_id", "qty", "a"):
         with engine.begin() as conn:
             Operations(MigrationContext.configure(conn)).drop_column("items", name)
     inspector = inspect(engine)
@@ -356,7 +358,7 @@ def test_alter_operations_on_columns_with_constraints(
     assert inspector.get_foreign_keys("items") == []
     checks = sorted(c["sqltext"] for c in inspector.get_check_constraints("items"))
     assert len(checks) == 2
-    assert "note" in checks[0]
+    assert "note COLLATE nocase" in checks[0]
     assert "x := b" in checks[1]
     assert len(inspector.get_indexes("items")) == index
     with engine.begin() as conn:

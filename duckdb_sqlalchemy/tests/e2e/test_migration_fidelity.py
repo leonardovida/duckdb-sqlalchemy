@@ -211,6 +211,7 @@ def test_rename_in_hand_written_expressions() -> None:
         "date > date '2024-01-01'": "\"x\" > date '2024-01-01'",
         "a1 = value::date": 'a1 = "v w"::date',
         "struct_pack(value := day)": 'struct_pack(value := "d")',
+        "value COLLATE day <> 'a'": "\"v w\" COLLATE day <> 'a'",
         "cast(date AS date) = lower('date')": "cast(\"x\" AS date) = lower('date')",
         "(cast(day as decimal(3, 1)) + day)": '(cast("d" as decimal(3, 1)) + "d")',
     }.items():
