@@ -55,9 +55,7 @@ def run_migrations_online() -> None:
 An `AlembicDuckDBImpl(DefaultImpl)` class with `__dialect__ = "duckdb"` from
 earlier versions of these docs keeps working and takes precedence over
 `DuckDBImpl`. Remove it to get the DuckDB-specific comparison and rendering
-below, or subclass `duckdb_sqlalchemy.alembic_impl.DuckDBImpl` instead. Code
-that imports Alembic only after creating and connecting its engine can
-register `DuckDBImpl` with `import duckdb_sqlalchemy.alembic_impl`.
+below, or subclass `duckdb_sqlalchemy.alembic_impl.DuckDBImpl` instead.
 
 ## Create migrations
 
