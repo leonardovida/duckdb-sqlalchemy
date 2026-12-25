@@ -30,6 +30,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine import Engine
+from sqlalchemy.sql.elements import quoted_name
 
 from ...datatypes import (
     FixedArray,
@@ -391,6 +392,48 @@ def test_include_schemas_compares_the_current_schema_once(
         ("remove_table", "app.analytics", "events")
     ]
     assert "app.main" in inspect(engine).get_schema_names()
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        '"odd schema"',
+        '"dotted.schema"',
+        '"my-db".main',
+        '"my-db"."odd schema"',
+        quoted_name("other.main", None),
+    ],
+)
+def test_alter_operations_in_a_quoted_schema(
+    schema: str, make_engine: EngineFactory
+) -> None:
+    engine = make_engine("duckdb:///:memory:")
+    for statement in (
+        "ATTACH ':memory:' AS \"my-db\"",
+        "ATTACH ':memory:' AS other",
+        'CREATE SCHEMA "my-db"."odd schema"',
+        'CREATE SCHEMA "odd schema"',
+        'CREATE SCHEMA "dotted.schema"',
+    ):
+        with engine.begin() as conn:
+            conn.exec_driver_sql(statement)
+
+    with engine.begin() as conn:
+        op = Operations(MigrationContext.configure(conn))
+        op.create_table("t", Column("id", Integer), Column("n", Text), schema=schema)
+        op.add_column("t", Column("x", Integer), schema=schema)
+        op.alter_column("t", "x", type_=BigInteger(), schema=schema)
+        op.alter_column("t", "x", server_default="4", schema=schema)
+        op.alter_column("t", "x", nullable=False, schema=schema)
+        op.alter_column("t", "x", comment="a comment", schema=schema)
+        op.alter_column("t", "x", new_column_name="y", schema=schema)
+        op.drop_column("t", "n", schema=schema)
+
+    (id_column, y) = inspect(engine).get_columns("t", schema=schema)
+    assert (id_column["name"], y["name"]) == ("id", "y")
+    assert isinstance(y["type"], BigInteger)
+    assert (y["nullable"], y["comment"]) == (False, "a comment")
+    assert "4" in y["default"]
 
 
 @pytest.mark.parametrize("index", [None, "table", "column"])

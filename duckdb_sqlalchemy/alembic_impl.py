@@ -15,6 +15,7 @@ from alembic.autogenerate.compare import comparators as _comparators
 from alembic.autogenerate.render import _repr_type
 from alembic.ddl import impl as _alembic_impl
 from alembic.ddl.base import (
+    AlterTable,
     ColumnComment,
     RenameTable,
     format_column_name,
@@ -30,7 +31,7 @@ from sqlalchemy import types as sqltypes
 from sqlalchemy.exc import CompileError
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.schema import DropTable, Identity
-from sqlalchemy.sql.elements import TextClause
+from sqlalchemy.sql.elements import TextClause, quoted_name
 
 from ._ddl import (
     _check_identity_options,
@@ -166,6 +167,16 @@ class DuckDBImpl(DefaultImpl):
         )
         # Migrations wrap this SQL in text(), except for index expressions.
         return sql if kw.get("is_index") else _escape_text_binds(sql)
+
+    def _exec(self, construct: Any, *args: Any, **kw: Any) -> Any:
+        # Alembic splits a schema at every dot and quotes each part, which breaks
+        # names that are quoted already, or quotes db.schema as one name.
+        if isinstance(construct, AlterTable) and construct.schema is not None:
+            preparer: Any = self.dialect.identifier_preparer
+            construct.schema = quoted_name(
+                preparer.format_schema(construct.schema), quote=False
+            )
+        return super()._exec(construct, *args, **kw)
 
     def rename_table(
         self, old_table_name: str, new_table_name: str, schema: Optional[str] = None
