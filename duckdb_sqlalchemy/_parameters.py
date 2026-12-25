@@ -32,9 +32,9 @@ _NATIVE_KINDS = frozenset(
 def convert_parameters(value: Any, *, typed: bool = True) -> Any:
     """``value`` with every member DuckDB cannot bind replaced.
 
-    These are NumPy scalars, which DuckDB only accepts inside typed arrays,
-    times with a negative UTC offset and, before DuckDB 1.5, integers beyond
-    64 bits. Other parameters are returned unchanged. ``typed`` keeps float32 as FLOAT, so that a text column stores
+    These are NumPy scalars, times with a negative UTC offset and, before
+    DuckDB 1.5, integers beyond 64 bits. Other parameters are returned
+    unchanged. ``typed`` keeps float32 as FLOAT, so that a text column stores
     1.1 instead of 1.100000023841858, as DuckDB does for NumPy and Arrow data.
     """
     return _bind(value, typed)
@@ -93,6 +93,14 @@ def _bind(value: Any, typed: bool) -> Any:
         if typed and dtype.itemsize <= 4:
             return duckdb.Value(float(value), _FLOAT)
         return float(value)
+    if dtype.kind == "M":
+        # item() returns an integer for nanoseconds, which DuckDB binds as such.
+        if not isinstance(value.item(), int):
+            return value
+        microseconds = value.astype("datetime64[us]")
+        if typed and microseconds != value:
+            return duckdb.Value(str(value), _TIMESTAMP_NS)
+        return microseconds.item()
     if dtype.kind == "m":
         # item() returns an integer for nanoseconds.
         return value.astype("timedelta64[us]").item()
@@ -109,5 +117,6 @@ def _duckdb_types() -> Any:
 
 _FLOAT = _duckdb_types().FLOAT
 _TIMETZ = _duckdb_types().TIME_TZ
+_TIMESTAMP_NS = _duckdb_types().TIMESTAMP_NS
 _HUGEINT = _duckdb_types().HUGEINT
 _UHUGEINT = duckdb.type("UHUGEINT")
