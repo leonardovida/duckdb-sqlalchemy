@@ -221,6 +221,24 @@ def test_missing_table_hint_only_for_thread_private_memory(
     assert not hints(caught.value)
 
 
+@needs_notes
+def test_second_in_memory_connection_carries_a_hint(make_engine: EngineFactory) -> None:
+    query = text("SELECT 1")
+    memory = make_engine("duckdb://")
+    with memory.connect() as conn:
+        conn.execute(query)
+        with memory.connect() as second:
+            with pytest.raises(DBAPIError) as caught:
+                second.execute(query)
+    assert ":memory:shared" in hints(caught.value)
+
+    shared = make_engine("duckdb:///:memory:shared_by_two")
+    with shared.connect() as conn:
+        conn.execute(query)
+        with shared.connect() as second:
+            assert second.execute(query).scalar() == 1
+
+
 def test_foreign_key_kept_off_duckdb_allows_deletes_in_one_transaction(
     db_path: Path, make_engine: EngineFactory
 ) -> None:

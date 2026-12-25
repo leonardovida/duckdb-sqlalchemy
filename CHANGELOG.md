@@ -28,6 +28,7 @@ preserved from the upstream project for historical context.
 - Alembic autogenerate accepts models with `Identity()` columns. Once the table existed it failed with an `AssertionError` or `AttributeError`, always before Alembic 1.18 and with `compare_server_default=True` since. `op.add_column()` and `op.alter_column(server_default=...)` accept `Identity()` too, and columns added in batch mode get a sequence named after the table instead of after Alembic's temporary table. [#291](https://github.com/leonardovida/duckdb-sqlalchemy/pull/291)
 - SQL rendered without an engine keeps `%` as it is. Offline Alembic scripts (`upgrade --sql`) without a `paramstyle` option, `create_mock_engine()` and `statement.compile(dialect=Dialect())` doubled it, so `strftime(d, '%Y')` became `strftime(d, '%%Y')` and returned the wrong text. [#292](https://github.com/leonardovida/duckdb-sqlalchemy/pull/292)
 - Offline Alembic scripts work when `duckdb_sqlalchemy` is imported before Alembic. They failed with `KeyError: 'duckdb'`. [#292](https://github.com/leonardovida/duckdb-sqlalchemy/pull/292)
+- The error for a second connection to an in-memory database in the same thread, `cannot start a transaction within a transaction`, carries a hint that explains it and names the ways around it. The [troubleshooting guide](docs/troubleshooting.md) has a section on it. [#293](https://github.com/leonardovida/duckdb-sqlalchemy/pull/293)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 

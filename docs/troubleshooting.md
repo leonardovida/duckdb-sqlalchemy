@@ -75,6 +75,17 @@ For remote access, use [MotherDuck](motherduck.html) or a
   inspector. Check the [database and schema](types-and-caveats.html#reflection)
   for attached tables.
 
+## A second connection to an in-memory database fails
+
+`duckdb://` and `:memory:` engines keep one DuckDB connection per thread. While
+a `Connection` or `Session` has a transaction open, a second one in the same
+thread fails with `cannot start a transaction within a transaction`, and
+closing it rolls back the first one's changes. Libraries that take the engine
+open a second connection too, and some hide the error. Pass them the open
+connection, as in `pd.read_sql(query, conn)` or `inspect(conn)`, or use a file
+or a [named in-memory database](configuration.html#pool-defaults-and-concurrency),
+where every connection has its own transaction.
+
 ## Another process holds a file lock
 
 Close active connections and sessions, then call `engine.dispose()` to close

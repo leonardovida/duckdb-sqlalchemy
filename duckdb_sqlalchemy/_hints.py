@@ -85,11 +85,25 @@ _HINTS = tuple(
         ),
     )
 )
-_MISSING_TABLE = re.compile(r"table with name .* does not exist", re.IGNORECASE)
-_PRIVATE_MEMORY_HINT = (
-    "Each thread gets its own :memory: database. If another thread created this "
-    "table, use a file or a named database such as duckdb:///:memory:shared.",
-    "troubleshooting.html#my-table-is-missing",
+# Hints for a plain :memory: database, which has one connection per thread.
+_PRIVATE_MEMORY_HINTS = tuple(
+    (re.compile(pattern, re.IGNORECASE), advice, page)
+    for pattern, advice, page in (
+        (
+            r"table with name .* does not exist",
+            "Each thread gets its own :memory: database. If another thread created this "
+            "table, use a file or a named database such as duckdb:///:memory:shared.",
+            "troubleshooting.html#my-table-is-missing",
+        ),
+        (
+            r"cannot start a transaction within a transaction",
+            "A :memory: database has one connection per thread, and another "
+            "Connection or Session of this thread has a transaction open. Pass that "
+            "one along instead of the engine, or use a file or a named database "
+            "such as duckdb:///:memory:shared.",
+            "troubleshooting.html#a-second-connection-to-an-in-memory-database-fails",
+        ),
+    )
 )
 
 
@@ -99,11 +113,8 @@ def add_hint(exc: BaseException, *, private_memory: bool = False) -> None:
     if add_note is None or getattr(exc, "__notes__", None):
         return
     message = str(exc)
-    for pattern, advice, page in _HINTS:
+    hints = _HINTS + _PRIVATE_MEMORY_HINTS if private_memory else _HINTS
+    for pattern, advice, page in hints:
         if pattern.search(message):
-            break
-    else:
-        if not private_memory or not _MISSING_TABLE.search(message):
+            add_note(f"Hint: {advice}\nDocs: {DOCS_URL}{page}")
             return
-        advice, page = _PRIVATE_MEMORY_HINT
-    add_note(f"Hint: {advice}\nDocs: {DOCS_URL}{page}")
