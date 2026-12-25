@@ -4,6 +4,7 @@ import math
 import sys
 import tempfile
 import uuid
+from decimal import Decimal
 from pathlib import Path
 from typing import (
     Any,
@@ -327,6 +328,11 @@ def _csv_value(
     if type(value) is bool:
         # DuckDB's own spelling, which a text column keeps.
         return "true" if value else "false"
+    dtype_kind = getattr(getattr(value, "dtype", None), "kind", None)
+    if dtype_kind == "b" and not getattr(value, "ndim", 0):
+        return "true" if value else "false"
+    if dtype_kind == "M" and not getattr(value, "ndim", 0):
+        return _datetime64_text(value) or null_marker
     if _is_pandas_missing(value):
         return null_marker
     if (
@@ -348,6 +354,13 @@ def _csv_value(
             "copy_from_parquet or a regular INSERT for LIST, STRUCT, MAP and "
             "INTERVAL columns"
         )
+    # str() only differs from DuckDB in the offset and in trailing zeros.
+    if isinstance(value, (datetime.datetime, datetime.time)) and (
+        value.tzinfo is not None or (value.microsecond and value.microsecond % 10 == 0)
+    ):
+        return _temporal_text(value)
+    if isinstance(value, Decimal) and value.is_finite():
+        return format(value, "f")
     return value
 
 
@@ -379,15 +392,30 @@ def _csv_writer_options(options: Mapping[str, Any]) -> Dict[str, Any]:
     return writer_options
 
 
-def _timestamptz_text(value: datetime.datetime) -> str:
-    """``value`` as DuckDB casts a TIMESTAMPTZ to VARCHAR."""
-    text = value.replace(tzinfo=None).isoformat(" ")
+def _temporal_text(value: Union[datetime.datetime, datetime.time]) -> str:
+    """``value`` as DuckDB casts it to VARCHAR."""
+    text = str(value.replace(tzinfo=None))
     if value.microsecond:
         text = text.rstrip("0")
-    offset = value.utcoffset() or datetime.timedelta(0)
+    offset = value.utcoffset()
+    if offset is None:
+        return text
     minutes = abs(offset) // datetime.timedelta(minutes=1)
     text += f"{'-' if offset < datetime.timedelta(0) else '+'}{minutes // 60:02}"
     return f"{text}:{minutes % 60:02}" if minutes % 60 else text
+
+
+def _datetime64_text(value: Any) -> Optional[str]:
+    if value != value:  # NaT
+        return None
+    text = str(value)
+    if text.count(":") < 2:
+        # Units above seconds leave out the rest, as in 2024-07-01T12.
+        text = str(value.astype("datetime64[s]" if "T" in text else "datetime64[D]"))
+    date, _, time = text.partition("T")
+    if "." in time:
+        time = time.rstrip("0").rstrip(".")
+    return f"{date} {time}" if time else date
 
 
 def _aware_datetime_columns(
@@ -531,7 +559,7 @@ def _copy_rows_as_csv_chunks(
         local = value.astimezone(zone)
         kind = aware_columns[index] if index < len(aware_columns) else None
         if kind == "text":
-            return _timestamptz_text(local)
+            return _temporal_text(local)
         if local.replace(fold=1 - local.fold).utcoffset() != local.utcoffset():
             ambiguous = True
             if kind == "timestamptz":

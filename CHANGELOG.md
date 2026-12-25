@@ -37,6 +37,7 @@ preserved from the upstream project for historical context.
 - Alembic autogenerate no longer proposes dropping and adding a foreign key with `ondelete="RESTRICT"` or `onupdate="RESTRICT"` on every run. DuckDB accepts `RESTRICT` but does not store it. [#299](https://github.com/leonardovida/duckdb-sqlalchemy/pull/299)
 - NumPy datetimes in nanoseconds, such as `df["ts"].values[0]` on pandas 2, work as parameters. They were sent as an integer, so comparing or inserting one failed and a list of them held integers. [#300](https://github.com/leonardovida/duckdb-sqlalchemy/pull/300)
 - Decimals with a positive exponent, such as `Decimal("1E+3")` or `Decimal("100").normalize()`, keep their value on DuckDB 1.x in `exec_driver_sql()` parameters and inside untyped lists and mappings. DuckDB 1.x read them as 1.000. Typed columns were already right. [#301](https://github.com/leonardovida/duckdb-sqlalchemy/pull/301)
+- `copy_from_rows()` stores times, datetimes, decimals and NumPy values in text columns as an INSERT does. It wrote `True` for `np.bool_`, `2024-07-01T12:00:00` for `np.datetime64`, `1E+3` for `Decimal("1E+3")` and the text `NaT` for a missing NumPy datetime, which now loads as NULL. [#302](https://github.com/leonardovida/duckdb-sqlalchemy/pull/302)
 
 ## [2.0.1.10](https://github.com/leonardovida/duckdb-sqlalchemy/compare/v2.0.1.9...v2.0.1.10) (2026-12-24)
 
